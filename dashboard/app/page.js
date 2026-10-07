@@ -184,6 +184,18 @@ function EquityChart({ points, riskContext }) {
   const positive = changePct >= 0;
   const hover = hoverIdx !== null ? points[hoverIdx] : null;
 
+  // FIX (07/10/2026, pedido del usuario): el texto decía "desde el inicio del
+  // historial", pero la serie ya arranca en el último reinicio a $20 de cada
+  // módulo (ver EQUITY_RESET_TS_BY_MODULE en api/data/route.js) -- los
+  // puntos anteriores se excluyen. Se muestra la fecha de ese reinicio y
+  // cuántos días lleva la corrida, para que el % no parezca de más tiempo.
+  const startDate = parseTs(points[0].ts);
+  const endDate = parseTs(points[points.length - 1].ts);
+  const runDays = startDate && endDate ? Math.max(0, Math.round((endDate - startDate) / 86400000)) : null;
+  const sinceLabel = startDate
+    ? `desde el último reinicio a $20 (${startDate.toLocaleDateString(undefined, { day: "2-digit", month: "2-digit" })}${runDays !== null ? `, ${runDays} día${runDays === 1 ? "" : "s"}` : ""})`
+    : "desde el inicio del historial";
+
   // NUEVO (15/09/2026, pedido del usuario -- "mejorar los gráficos de
   // equity"): peak móvil punto a punto (el máximo visto hasta cada
   // índice) y la zona "underwater" entre ese peak y el valor real, para
@@ -213,7 +225,7 @@ function EquityChart({ points, riskContext }) {
       <div className="equity-chart-header">
         <div className="equity-value">${last.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
         <div className={`equity-change ${positive ? "ok" : "fail"}`}>
-          {positive ? "▲ " : "▼ "} {Math.abs(changePct).toFixed(2)}% desde el inicio del historial
+          {positive ? "▲ " : "▼ "} {Math.abs(changePct).toFixed(2)}% {sinceLabel}
         </div>
       </div>
       {/* NUEVO (15/09/2026): contexto del throttle de drawdown en vivo --
