@@ -595,6 +595,29 @@ function computeWeatherCalibration(resolvedSignals, bucketSize = 0.1) {
 // (cada 15s) traería la tabla entera. 100 es generoso para lo que realmente
 // se muestra (el carrusel no pagina más allá de eso de forma usable).
 const OPEN_ROWS_LIMIT = 100;
+// FIX (07/10/2026, pedido del usuario): Supabase/PostgREST devuelve como
+// máximo 1000 filas por consulta aunque se pida .limit(20000) o .limit(5000)
+// -- el tope del servidor gana en silencio. Con 3063 señales resueltas de
+// Polymarket en la base, "Total histórico" mostraba solo las últimas 1000
+// (y "Últimos 30 días" también, cuando en realidad hay ~2579). Las ventanas
+// de 7 días y 24 horas no se notaban porque caben dentro de las últimas
+// 1000. Este helper pide de a 1000 con .range() hasta llegar al límite
+// pedido o hasta que no queden más filas. Se ordena también por id para que
+// filas con el mismo timestamp no se repitan ni se salten entre páginas.
+const SUPABASE_PAGE_SIZE = 1000;
+async function fetchAllRows(makeQuery, limit) {
+  let all = [];
+  for (let from = 0; from < limit; from += SUPABASE_PAGE_SIZE) {
+    const to = Math.min(from + SUPABASE_PAGE_SIZE, limit) - 1;
+    const { data, error } = await makeQuery().range(from, to);
+    if (error) return { data: null, error };
+    const page = data || [];
+    all = all.concat(page);
+    if (page.length < to - from + 1) break;
+  }
+  return { data: all, error: null };
+}
+
 // AUDITORÍA (27/09/2026, pedido del usuario): antes se traían solo las
 // últimas 200 señales resueltas de Polymarket -- ese "200" es un tope fijo
 // del código, no el total real (que sigue creciendo ~90-110/día), así que
@@ -604,6 +627,7 @@ const OPEN_ROWS_LIMIT = 100;
 // más abajo) en vez de "las últimas N señales" -- con ~100/día esto cubre
 // más de 6 meses de historial antes de necesitar subirlo de nuevo.
 const POLYMARKET_HISTORY_LIMIT = 20000;
+
 // NUEVO (28/09/2026): antes cripto traía 500 trades y clima/MLB solo las
 // últimas 200 señales resueltas -- con MLB resolviendo ~12 señales por hora,
 // 200 son un par de días, así que ni "Total histórico" ni 30d/7d serían
@@ -713,12 +737,12 @@ export async function GET() {
       // completa para poder armar un "Historial reciente" de Cripto igual
       // al de los demás módulos (ver crypto_resolved más abajo), sin perder
       // las stats que ya se calculaban con esta misma query.
-      supabase.from("closed_trades").select("*").order("ts_closed", { ascending: false }).limit(SIGNAL_HISTORY_LIMIT),
+      fetchAllRows(() => supabase.from("closed_trades").select("*").order("ts_closed", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT),
       // Señales de Polymarket todavía sin resolver — "posiciones abiertas" de ese módulo.
       supabase.from("polymarket_signals").select("*").is("outcome", null).order("ts_signaled", { ascending: false }).limit(OPEN_ROWS_LIMIT),
       // Resueltas: para el historial reciente, las stats por categoría, y
       // ahora también las ventanas de tiempo (ver POLYMARKET_HISTORY_LIMIT).
-      supabase.from("polymarket_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).limit(POLYMARKET_HISTORY_LIMIT),
+      fetchAllRows(() => supabase.from("polymarket_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), POLYMARKET_HISTORY_LIMIT),
       // NUEVO: último snapshot de indicadores por símbolo (ver
       // indicator_snapshots en schema.sql) — antes el dashboard solo podía
       // mostrar RSI/tendencia en los raros ciclos donde hubo señal real.
@@ -727,10 +751,10 @@ export async function GET() {
       // desde hace rato, pero el dashboard nunca las consultaba (a
       // diferencia de Cripto y Polymarket, Clima no tenía ningún tab).
       supabase.from("weather_signals").select("*").is("outcome", null).order("ts_signaled", { ascending: false }).limit(OPEN_ROWS_LIMIT),
-      supabase.from("weather_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).limit(SIGNAL_HISTORY_LIMIT),
+      fetchAllRows(() => supabase.from("weather_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT),
       // NUEVO: señales de MLB (ver mlb_signal_engine.py / run_mlb_cycle en app.py).
       supabase.from("mlb_signals").select("*").is("outcome", null).order("ts_signaled", { ascending: false }).limit(OPEN_ROWS_LIMIT),
-      supabase.from("mlb_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).limit(SIGNAL_HISTORY_LIMIT),
+      fetchAllRows(() => supabase.from("mlb_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT),
     ]);
 
     // FIX: antes un fallo puntual en cualquiera de estas 4 (equity_history,

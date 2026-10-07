@@ -479,7 +479,7 @@ function buildMlbStatCards(stats) {
 // Resumen en una sola frase, en español llano — pensado para alguien que
 // abre el panel por primera vez y solo quiere saber "¿cómo va esto?" sin
 // tener que interpretar cada número por separado.
-function PlainSummary({ halted, haltReason, stats, label }) {
+function PlainSummary({ halted, haltReason, stats, label, windowLabel }) {
   let text;
   let tone = "";
   if (halted) {
@@ -489,7 +489,7 @@ function PlainSummary({ halted, haltReason, stats, label }) {
     text = `Todavía no hay operaciones de ${label} cerradas — el desempeño real se podrá evaluar apenas se cierre la primera.`;
   } else {
     const positive = stats.expectancy_r === undefined || stats.expectancy_r === null || stats.expectancy_r >= 0;
-    text = `De ${stats.n} operaciones de ${label} cerradas, el ${stats.win_rate.toFixed(0)}% fueron ganadoras.`
+    text = `De ${stats.n} operaciones de ${label} cerradas${windowLabel ? ` (${windowLabel.toLowerCase()})` : ""}, el ${stats.win_rate.toFixed(0)}% fueron ganadoras.`
       + (stats.expectancy_r !== undefined && stats.expectancy_r !== null
         ? (positive
           ? " En promedio, el sistema está ganando por operación."
@@ -1663,7 +1663,12 @@ function PolymarketTab({ data }) {
 
   return (
     <>
-      <PlainSummary halted={false} stats={data.polymarket_stats} label="Polymarket" />
+      {/* FIX (07/10/2026): antes el resumen de arriba usaba siempre
+          data.polymarket_stats (total histórico) y no cambiaba al elegir
+          otra ventana de tiempo, así que decía una cosa arriba y otra
+          en las tarjetas de abajo. Ahora sigue la ventana elegida. */}
+      <PlainSummary halted={false} stats={selected?.stats || data.polymarket_stats} label="Polymarket"
+        windowLabel={selected?.label} />
       {byWindow.length > 0 && (
         <div className="version-select-row">
           <label className="version-select-label">
