@@ -605,6 +605,8 @@ const OPEN_ROWS_LIMIT = 100;
 // pedido o hasta que no queden más filas. Se ordena también por id para que
 // filas con el mismo timestamp no se repitan ni se salten entre páginas.
 const SUPABASE_PAGE_SIZE = 1000;
+// Tope de seguridad para la serie de equity (filas donde el equity cambió).
+const EQUITY_ROWS_LIMIT = 20000;
 async function fetchAllRows(makeQuery, limit) {
   let all = [];
   for (let from = 0; from < limit; from += SUPABASE_PAGE_SIZE) {
@@ -708,10 +710,16 @@ export async function GET() {
       // snapshots planos repetidos sin tocar el rango de tiempo. Con los
       // datos actuales esto reduce cripto de ~2476 filas a ~156, cubriendo
       // el historial completo desde el inicio real en vez de solo ~33h.
-      supabase.rpc("get_equity_history_changes", { p_module: "crypto", p_since: resetTsFor("crypto") }),
-      supabase.rpc("get_equity_history_changes", { p_module: "weather", p_since: EQUITY_RESET_TS }),
-      supabase.rpc("get_equity_history_changes", { p_module: "polymarket", p_since: resetTsFor("polymarket") }),
-      supabase.rpc("get_equity_history_changes", { p_module: "mlb", p_since: EQUITY_RESET_TS > MLB_EQUITY_RESET_TS ? EQUITY_RESET_TS : MLB_EQUITY_RESET_TS }),
+      // FIX (14/10/2026, pedido del usuario): el equity de Polymarket "no se
+      // movía" en el dashboard ($163.91 mostrado vs ~$380 real). Causa: esta
+      // RPC devuelve las filas donde el equity cambió, y desde el reset del
+      // 28/09 ya son ~1630 -- PostgREST corta en 1000 en silencio, así que el
+      // gráfico terminaba el 08/10 y nunca mostraba lo más reciente. Se
+      // pagina con fetchAllRows (la RPC ya ordena por ts ascendente).
+      fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "crypto", p_since: resetTsFor("crypto") }), EQUITY_ROWS_LIMIT),
+      fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "weather", p_since: EQUITY_RESET_TS }), EQUITY_ROWS_LIMIT),
+      fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "polymarket", p_since: resetTsFor("polymarket") }), EQUITY_ROWS_LIMIT),
+      fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "mlb", p_since: EQUITY_RESET_TS > MLB_EQUITY_RESET_TS ? EQUITY_RESET_TS : MLB_EQUITY_RESET_TS }), EQUITY_ROWS_LIMIT),
       // NUEVO (15/09/2026, pedido del usuario): mismo peak móvil que usa
       // risk_manager.check() (ver peak_equity_window en supabase_db.py)
       // para el throttle de drawdown -- se expone acá para que el gráfico
