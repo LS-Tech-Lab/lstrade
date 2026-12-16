@@ -607,17 +607,70 @@ const OPEN_ROWS_LIMIT = 100;
 const SUPABASE_PAGE_SIZE = 1000;
 // Tope de seguridad para la serie de equity (filas donde el equity cambió).
 const EQUITY_ROWS_LIMIT = 20000;
+// OPTIMIZACIÓN (15/12/2026): antes las páginas se pedían una detrás de otra
+// (9 viajes seguidos solo para las 8.9k señales resueltas de Polymarket).
+// Ahora se piden en "olas" de PAGE_PARALLELISM páginas a la vez; el orden de
+// las filas se conserva (se concatena en orden de página) y se corta en la
+// primera página incompleta, igual que antes.
+const PAGE_PARALLELISM = 4;
 async function fetchAllRows(makeQuery, limit) {
+  const totalPages = Math.ceil(limit / SUPABASE_PAGE_SIZE);
   let all = [];
-  for (let from = 0; from < limit; from += SUPABASE_PAGE_SIZE) {
-    const to = Math.min(from + SUPABASE_PAGE_SIZE, limit) - 1;
-    const { data, error } = await makeQuery().range(from, to);
-    if (error) return { data: null, error };
-    const page = data || [];
-    all = all.concat(page);
-    if (page.length < to - from + 1) break;
+  for (let start = 0; start < totalPages; start += PAGE_PARALLELISM) {
+    const wave = [];
+    for (let p = start; p < Math.min(start + PAGE_PARALLELISM, totalPages); p++) {
+      const from = p * SUPABASE_PAGE_SIZE;
+      const to = Math.min(from + SUPABASE_PAGE_SIZE, limit) - 1;
+      wave.push(Promise.resolve(makeQuery().range(from, to)).then((res) => ({ res, size: to - from + 1 })));
+    }
+    for (const { res, size } of await Promise.all(wave)) {
+      if (res.error) return { data: null, error: res.error };
+      const page = res.data || [];
+      all = all.concat(page);
+      if (page.length < size) return { data: all, error: null };
+    }
   }
   return { data: all, error: null };
+}
+
+// OPTIMIZACIÓN (15/12/2026): caché en memoria del proceso (compartida entre
+// todos los visitantes y pestañas que le pegan a la misma instancia).
+//  - Agrupa pedidos concurrentes en una sola consulta (misma promesa).
+//  - Las consultas pesadas (historiales completos) se refrescan cada 20-60s
+//    en vez de en cada poll de 15s de cada pestaña abierta.
+//  - Si el refresco falla y hay un valor anterior bueno, se sigue sirviendo
+//    ese (reintenta a los CACHE_RETRY_MS) en vez de tumbar la sección.
+const CACHE_RETRY_MS = 5000;
+const PAYLOAD_TTL_MS = 5000;
+const TTL_CRYPTO_HISTORY_MS = 20000;
+const TTL_HISTORY_MS = 60000;
+const _cache = globalThis.__lstradeDataCache || (globalThis.__lstradeDataCache = new Map());
+function cached(key, ttlMs, loader) {
+  const now = Date.now();
+  const prev = _cache.get(key);
+  if (prev && now - prev.at < ttlMs) return prev.promise;
+  const entry = { at: now, value: prev ? prev.value : undefined, hasValue: !!(prev && prev.hasValue), promise: null };
+  const fail = (res, err) => {
+    console.error(`[api/data] caché "${key}" falló:`, err && err.message ? err.message : err);
+    if (entry.hasValue) {
+      entry.at = Date.now() - ttlMs + CACHE_RETRY_MS;
+      return entry.value;
+    }
+    if (_cache.get(key) === entry) _cache.delete(key);
+    if (res !== undefined) return res;
+    throw err;
+  };
+  entry.promise = Promise.resolve().then(loader).then(
+    (res) => {
+      if (res && res.error) return fail(res, res.error);
+      entry.value = res;
+      entry.hasValue = true;
+      return res;
+    },
+    (err) => fail(undefined, err),
+  );
+  _cache.set(key, entry);
+  return entry.promise;
 }
 
 // AUDITORÍA (27/09/2026, pedido del usuario): antes se traían solo las
@@ -642,6 +695,17 @@ const SIGNAL_HISTORY_LIMIT = 5000;
 // descartado en el cliente. 50 sigue dando varias horas de margen sin traer
 // de más.
 const INDICATOR_SNAPSHOT_LIMIT = 50;
+
+// FIX (15/12/2026): con 14 símbolos, "las últimas 50 filas" son ~3,5 ciclos: un
+// símbolo que faltara 4 ciclos desaparecía de las tarjetas en silencio. Ahora
+// se usa la vista latest_indicator_snapshots (DISTINCT ON symbol, ver
+// schema.sql) = exactamente 1 fila por símbolo. Si la vista no existe todavía,
+// cae a la query anterior.
+async function fetchLatestIndicators(supabase) {
+  const view = await supabase.from("latest_indicator_snapshots").select("*");
+  if (!view.error) return view;
+  return supabase.from("indicator_snapshots").select("*").order("ts", { ascending: false }).limit(INDICATOR_SNAPSHOT_LIMIT * 4);
+}
 
 // AUDITORÍA (13/09/2026, pedido del usuario): el equity de MLB tuvo un pico
 // a ~$2.4M entre el 08/09 y el 10/09 (bug de Kelly sin techo, ya corregido
@@ -674,8 +738,8 @@ const EQUITY_RESET_TS_BY_MODULE = {
 };
 const resetTsFor = (module) => EQUITY_RESET_TS_BY_MODULE[module] || EQUITY_RESET_TS;
 
-export async function GET() {
-  try {
+async function buildPayload() {
+  {
     const supabase = getClient();
 
     const [
@@ -716,10 +780,10 @@ export async function GET() {
       // 28/09 ya son ~1630 -- PostgREST corta en 1000 en silencio, así que el
       // gráfico terminaba el 08/10 y nunca mostraba lo más reciente. Se
       // pagina con fetchAllRows (la RPC ya ordena por ts ascendente).
-      fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "crypto", p_since: resetTsFor("crypto") }), EQUITY_ROWS_LIMIT),
-      fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "weather", p_since: EQUITY_RESET_TS }), EQUITY_ROWS_LIMIT),
-      fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "polymarket", p_since: resetTsFor("polymarket") }), EQUITY_ROWS_LIMIT),
-      fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "mlb", p_since: EQUITY_RESET_TS > MLB_EQUITY_RESET_TS ? EQUITY_RESET_TS : MLB_EQUITY_RESET_TS }), EQUITY_ROWS_LIMIT),
+      cached("equity_crypto", TTL_CRYPTO_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "crypto", p_since: resetTsFor("crypto") }), EQUITY_ROWS_LIMIT)),
+      cached("equity_weather", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "weather", p_since: EQUITY_RESET_TS }), EQUITY_ROWS_LIMIT)),
+      cached("equity_polymarket", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "polymarket", p_since: resetTsFor("polymarket") }), EQUITY_ROWS_LIMIT)),
+      cached("equity_mlb", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "mlb", p_since: EQUITY_RESET_TS > MLB_EQUITY_RESET_TS ? EQUITY_RESET_TS : MLB_EQUITY_RESET_TS }), EQUITY_ROWS_LIMIT)),
       // NUEVO (15/09/2026, pedido del usuario): mismo peak móvil que usa
       // risk_manager.check() (ver peak_equity_window en supabase_db.py)
       // para el throttle de drawdown -- se expone acá para que el gráfico
@@ -730,7 +794,10 @@ export async function GET() {
         .gte("ts", new Date(Math.max(Date.now() - MAX_DRAWDOWN_WINDOW_DAYS * 86400000, new Date(resetTsFor("crypto")).getTime())).toISOString())
         .order("equity", { ascending: false }).limit(1),
       supabase.from("decisions").select("*").order("ts", { ascending: false }).limit(30),
-      supabase.from("bot_state").select("*"),
+      // FIX (15/12/2026): bot_state tiene ~7.600 claves poly_notify_* (estado de
+      // notificaciones de Polymarket) y PostgREST corta en 1000 filas: el
+      // select("*") podía dejar fuera trading_halted/halt_reason. Se excluyen.
+      supabase.from("bot_state").select("*").not("key", "like", "poly_%"),
       supabase.from("pending_decisions").select("*").eq("resolved", false),
       // NUEVO: posiciones cripto abiertas (modo papel) — antes run_cycle()
       // nunca las registraba, así que esta tabla estaba siempre vacía.
@@ -745,24 +812,24 @@ export async function GET() {
       // completa para poder armar un "Historial reciente" de Cripto igual
       // al de los demás módulos (ver crypto_resolved más abajo), sin perder
       // las stats que ya se calculaban con esta misma query.
-      fetchAllRows(() => supabase.from("closed_trades").select("*").order("ts_closed", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT),
+      cached("closed_trades", TTL_CRYPTO_HISTORY_MS, () => fetchAllRows(() => supabase.from("closed_trades").select("*").order("ts_closed", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT)),
       // Señales de Polymarket todavía sin resolver — "posiciones abiertas" de ese módulo.
       supabase.from("polymarket_signals").select("*").is("outcome", null).order("ts_signaled", { ascending: false }).limit(OPEN_ROWS_LIMIT),
       // Resueltas: para el historial reciente, las stats por categoría, y
       // ahora también las ventanas de tiempo (ver POLYMARKET_HISTORY_LIMIT).
-      fetchAllRows(() => supabase.from("polymarket_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), POLYMARKET_HISTORY_LIMIT),
+      cached("polymarket_resolved", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.from("polymarket_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), POLYMARKET_HISTORY_LIMIT)),
       // NUEVO: último snapshot de indicadores por símbolo (ver
       // indicator_snapshots en schema.sql) — antes el dashboard solo podía
       // mostrar RSI/tendencia en los raros ciclos donde hubo señal real.
-      supabase.from("indicator_snapshots").select("*").order("ts", { ascending: false }).limit(INDICATOR_SNAPSHOT_LIMIT),
+      fetchLatestIndicators(supabase),
       // NUEVO: señales de Clima — corrían y se guardaban en weather_signals
       // desde hace rato, pero el dashboard nunca las consultaba (a
       // diferencia de Cripto y Polymarket, Clima no tenía ningún tab).
       supabase.from("weather_signals").select("*").is("outcome", null).order("ts_signaled", { ascending: false }).limit(OPEN_ROWS_LIMIT),
-      fetchAllRows(() => supabase.from("weather_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT),
+      cached("weather_resolved", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.from("weather_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT)),
       // NUEVO: señales de MLB (ver mlb_signal_engine.py / run_mlb_cycle en app.py).
       supabase.from("mlb_signals").select("*").is("outcome", null).order("ts_signaled", { ascending: false }).limit(OPEN_ROWS_LIMIT),
-      fetchAllRows(() => supabase.from("mlb_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT),
+      cached("mlb_resolved", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.from("mlb_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT)),
     ]);
 
     // FIX: antes un fallo puntual en cualquiera de estas 4 (equity_history,
@@ -845,7 +912,7 @@ export async function GET() {
       : null;
     const cryptoRiskMult = cryptoDrawdownPct !== null ? drawdownRiskMultiplier(cryptoDrawdownPct) : null;
 
-    return NextResponse.json({
+    return {
       equity: equityRes.error ? [] : (equityRes.data || []),
       // AUDITORÍA (07/09/2026, pedido del usuario): series de equity por
       // módulo aparte de cripto (ver apply_binary_signal_pnl/
@@ -871,6 +938,8 @@ export async function GET() {
       decisions: decisionsRes.data || [],
       halted: stateMap.trading_halted === "1",
       halt_reason: stateMap.halt_reason || null,
+      halted_since: stateMap.halt_ts ? new Date(parseFloat(stateMap.halt_ts) * 1000).toISOString() : null,
+      last_cycle: (() => { try { return stateMap.last_cycle ? JSON.parse(stateMap.last_cycle) : null; } catch { return null; } })(),
       pending: pendingRes.data || [],
       // Nombres de las secciones que fallaron al cargar (ver namedResults
       // arriba) — vacío no dice "no hay datos", significa "sí cargó y
@@ -924,8 +993,27 @@ export async function GET() {
       weather_by_window: weatherResolvedRes.error ? [] : computeByWindow(weatherResolved, "ts_resolved", (r) => ({ stats: computeWeatherStats(r), calibration: computeWeatherCalibration(r) })),
       crypto_stats_by_confidence: closedTradesRes.error ? {} : computeStatsByConfidence(closedTradesRes.data || []),
       polymarket_stats_by_confidence: polymarketResolvedRes.error ? {} : computePolymarketStatsByConfidence(resolvedSignalsCore),
+    };
+  }
+}
+
+export async function GET() {
+  try {
+    const { payload, generatedAt, ms } = await cached("payload", PAYLOAD_TTL_MS, async () => {
+      const t0 = Date.now();
+      const built = await buildPayload();
+      return { payload: built, generatedAt: new Date().toISOString(), ms: Date.now() - t0 };
+    });
+    // generated_at va en headers (no en el body) para que el cliente pueda
+    // comparar el body y saltarse el re-render cuando no cambió nada.
+    return NextResponse.json(payload, {
+      headers: {
+        "Cache-Control": "no-store",
+        "X-Generated-At": generatedAt,
+        "Server-Timing": `build;dur=${ms}`,
+      },
     });
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });
   }
-          }
+}

@@ -349,3 +349,62 @@ alter table closed_trades add column if not exists pnl_dollars double precision;
 
 create index if not exists idx_open_trades_decision_id on open_trades (decision_id);
 create index if not exists idx_closed_trades_decision_id on closed_trades (decision_id);
+
+-- 2026-12-15: 1 fila por símbolo (la más reciente) para el dashboard. Antes
+-- se pedían las últimas 50 filas, que con 14 símbolos son ~3,5 ciclos.
+-- security_invoker: respeta los permisos/RLS del que consulta.
+create or replace view latest_indicator_snapshots
+with (security_invoker = true) as
+select distinct on (symbol) *
+from indicator_snapshots
+order by symbol, ts desc;
+
+-- 2026-12-15: retención de telemetría. La llama app.py una vez por día
+-- (_maybe_prune). p_dry_run=true solo cuenta lo que borraría.
+create or replace function public.prune_telemetry(
+  p_snapshot_days int default 30,
+  p_notify_days int default 14,
+  p_dry_run boolean default false
+) returns jsonb
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_snap bigint := 0;
+  v_notify bigint := 0;
+  r record;
+  v_ts timestamptz;
+  v_json jsonb;
+  v_cutoff timestamptz := now() - make_interval(days => p_notify_days);
+begin
+  if p_dry_run then
+    select count(*) into v_snap from indicator_snapshots
+      where ts < now() - make_interval(days => p_snapshot_days);
+  else
+    delete from indicator_snapshots where ts < now() - make_interval(days => p_snapshot_days);
+    get diagnostics v_snap = row_count;
+  end if;
+
+  for r in select key, value from bot_state where key like 'poly\_notify\_%' loop
+    begin
+      v_json := r.value::jsonb;
+      if jsonb_typeof(v_json -> 'ts') = 'number' then
+        v_ts := to_timestamp((v_json ->> 'ts')::double precision);
+      else
+        v_ts := (v_json ->> 'ts')::timestamptz;
+      end if;
+      if v_ts is not null and v_ts < v_cutoff then
+        if not p_dry_run then
+          delete from bot_state where key = r.key;
+        end if;
+        v_notify := v_notify + 1;
+      end if;
+    exception when others then
+      null;
+    end;
+  end loop;
+
+  return jsonb_build_object('dry_run', p_dry_run, 'indicator_snapshots', v_snap, 'poly_notify_keys', v_notify);
+end;
+$$;

@@ -25,6 +25,8 @@ export default function LoginPage() {
         const data = await res.json().catch(() => ({}));
         setError(data.error || "Contraseña incorrecta");
       }
+    } catch {
+      setError("No se pudo conectar. Revisá tu conexión e intentá de nuevo.");
     } finally {
       setLoading(false);
     }
@@ -35,14 +37,21 @@ export default function LoginPage() {
       <form onSubmit={handleSubmit} className="login-card">
         <h1>Trader IA 24/7</h1>
         <p className="label">Acceso al panel</p>
+        <label htmlFor="password" className="sr-only">Contraseña</label>
         <input
+          id="password"
+          name="password"
           type="password"
+          autoComplete="current-password"
+          required
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="Contraseña"
           autoFocus
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "login-error" : undefined}
         />
-        {error && <p className="error">{error}</p>}
+        {error && <p id="login-error" className="error" role="alert">{error}</p>}
         <button type="submit" disabled={loading}>
           {loading ? "Entrando…" : "Entrar"}
         </button>

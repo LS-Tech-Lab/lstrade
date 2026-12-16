@@ -2,6 +2,7 @@
 Módulo de riesgo — con filtro de Spread/Liquidez añadido.
 """
 import logging
+import time
 
 from format_utils import format_money, direction_label
 
@@ -266,11 +267,15 @@ class RiskManager:
     def halt(self, reason):
         self.db.set_state("trading_halted", "1")
         self.db.set_state("halt_reason", reason)
+        self.db.set_state("halt_ts", str(time.time()))
+        self.db.set_state("halt_reminder_ts", "0")
         log.error(f"CIRCUIT BREAKER ACTIVADO: {reason}. El sistema no operará hasta reinicio manual.")
 
     def manual_reset(self):
         self.db.set_state("trading_halted", "0")
         self.db.set_state("halt_reason", "")
+        self.db.set_state("halt_ts", "")
+        self.db.set_state("halt_reminder_ts", "0")
 
     def update_equity_and_check_kill_switch(self, equity):
         self.db.record_equity(equity)

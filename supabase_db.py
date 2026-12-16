@@ -3,6 +3,7 @@ Persistencia en Supabase (Postgres vía su API REST), para el modo serverless
 en Vercel. Misma interfaz que db.py (SQLite, modo VPS).
 """
 import json
+import math
 import time
 from datetime import datetime, timezone, timedelta
 from supabase import create_client
@@ -27,6 +28,16 @@ def _now_iso():
 # (datos inválidos, permisos, etc.) se propagan de inmediato.
 _TRANSIENT_MARKERS = ("504", "Gateway Timeout", "502", "503",
                       "JSON could not be generated", "Connection", "timeout", "Timeout")
+
+def _sanitize_row(row):
+    """NaN/inf no son JSON válido: PostgREST/httpx rechazan la fila (o el batch
+    entero). Se reemplazan por None antes de insertar."""
+    out = {}
+    for k, v in row.items():
+        if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+            v = None
+        out[k] = v
+    return out
 
 def _with_retry(fn, retries=3, base_delay=0.4):
     last_exc = None
@@ -323,6 +334,14 @@ class SupabaseDatabase:
             "trend_align": snapshot.get("trend_align"), "trend_bias": snapshot.get("trend_bias"),
         }).execute())
 
+    def prune_telemetry(self, snapshot_days=30, notify_days=14):
+        """Retención de telemetría (ver prune_telemetry() en schema.sql): borra
+        indicator_snapshots viejos y claves poly_notify_* vencidas de bot_state."""
+        res = _with_retry(lambda: self.client.rpc("prune_telemetry", {
+            "p_snapshot_days": snapshot_days, "p_notify_days": notify_days, "p_dry_run": False,
+        }).execute())
+        return res.data
+
     def record_indicator_snapshots(self, snapshots):
         """AUDITORÍA (12/09/2026): run_cycle() en app.py llamaba a
         record_indicator_snapshot() una vez POR SYMBOL dentro del loop --
@@ -347,7 +366,27 @@ class SupabaseDatabase:
             "volatility": snapshot.get("volatility"), "momentum": snapshot.get("momentum"),
             "trend_align": snapshot.get("trend_align"), "trend_bias": snapshot.get("trend_bias"),
         } for symbol, snapshot in snapshots]
-        _with_retry(lambda: self.client.table("indicator_snapshots").insert(rows).execute())
+        # FIX (15/12/2026): una sola fila con NaN/inf (p. ej. volume_ratio con
+        # volumen 0 en un par poco líquido) hacía fallar el insert batch
+        # ENTERO -- los 14 símbolos quedaban viejos a la vez sin más rastro
+        # que el campo `errors` de una respuesta 200. Ahora: (1) NaN/inf ->
+        # None, y (2) si el batch igual falla, se reintenta fila por fila para
+        # que una fila mala no se lleve las demás.
+        rows = [_sanitize_row(r) for r in rows]
+        try:
+            _with_retry(lambda: self.client.table("indicator_snapshots").insert(rows).execute())
+        except Exception as batch_err:
+            saved, failed = 0, []
+            for r in rows:
+                try:
+                    _with_retry(lambda r=r: self.client.table("indicator_snapshots").insert(r).execute())
+                    saved += 1
+                except Exception as row_err:
+                    failed.append(f"{r.get('symbol')}: {row_err}")
+            if saved == 0:
+                raise batch_err
+            if failed:
+                raise RuntimeError(f"snapshots parciales ({saved}/{len(rows)}): " + "; ".join(failed))
 
     def count_open_trades_by_direction(self, direction):
         res = _with_retry(lambda: self.client.table("open_trades").select("id", count="exact").eq("direction", direction).execute())

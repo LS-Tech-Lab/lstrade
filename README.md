@@ -451,6 +451,27 @@ de raíz sin depender de VPN en tu propia conexión.
 
 ## Cambios recientes
 
+- **Corregido + Nuevo** (`app.py`, `supabase_db.py`, `risk_manager.py`, `schema.sql`, `dashboard/` — 15/12/2026):
+  el aviso "los símbolos no se actualizan, revisá el cron" no era el cron: el bot estaba en **halt**
+  desde el 23/11 (drawdown 15.7% > 15%) y en halt (o esperando aprobación) `run_cycle` retornaba antes
+  de escanear, así que no se grababan indicadores y nadie lo notó 22 días. Ahora:
+  (1) en halt y en espera de aprobación se siguen grabando los indicadores (solo lectura de mercado);
+  (2) recordatorio de halt por Telegram cada `HALT_REMINDER_INTERVAL_SECONDS` (24h) y `halt_ts` guardado;
+  (3) `/api/cycle` guarda `last_cycle` en `bot_state` y responde **503** ante `error`/`exchange_error`/
+  `config_error` (antes 200, y cron-job.org nunca lo marcaba como fallo);
+  (4) insert de snapshots robusto: NaN/inf → null y reintento fila por fila si falla el batch;
+  (5) retención diaria (`prune_telemetry()` en `schema.sql`): `indicator_snapshots` > `SNAPSHOT_RETENTION_DAYS`
+  (30) y claves `poly_notify_*` > `NOTIFY_RETENTION_DAYS` (14). Se aplicó en producción: 145.966 snapshots
+  y 7.064 claves eliminadas.
+  **Dashboard:** `/api/data` cachea en memoria las consultas pesadas (20–60s), pagina en paralelo y
+  sirve el último dato bueno si Supabase falla (`Server-Timing` y `X-Generated-At` para diagnóstico);
+  `bot_state` ya no trae las claves `poly_*` (el tope de 1000 filas de PostgREST podía ocultar
+  `trading_halted`); los indicadores salen de la vista `latest_indicator_snapshots` (1 fila por símbolo);
+  `page.js` se partió en módulos por pestaña con carga diferida; sondeo con backoff, sin solapes y en
+  pausa con la pestaña oculta; pestañas accesibles (ARIA, flechas, `#hash`); `:focus-visible`;
+  iconos SVG en vez de emojis; gráfico de equity navegable con teclado; indicador "Actualizado hace…";
+  esqueletos de carga; fuentes autoalojadas (`@fontsource`); favicon; login con `label`/`autocomplete`;
+  tamaños mínimos de texto y contraste (`--ink-soft`) corregidos.
 - **Corregido** (documentación, `vercel.json`, cron-job.org — auditoría 12/09/2026): esta sección y la
   tabla de rutas de `app.py` decían 9 rutas serverless y no mencionaban `/api/mlb_cycle` ni
   `/api/mlb_track_results`, agregadas junto con `mlb_signal_engine.py` el 04-05/09/2026 — descuido de

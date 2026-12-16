@@ -20,10 +20,11 @@ desincronizada de la lógica real de acá); este archivo es ahora la
 `main.py` (loop del bot en modo VPS) sigue excluido del build por
 `.vercelignore` — no es una app web y no expone `app`.
 """
+import json
 import os
 import sys
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -164,6 +165,90 @@ def _maybe_send_heartbeat(db, notifier, equity, dd_pct, snapshots):
     notifier.send_message("\n".join(lines))
     _touch_notification(db)
 
+
+# ── FIX (15/12/2026): monitoreo desacoplado del trading ──────────────
+# El bot estuvo en halt desde el 23/11 (drawdown 15.7% > 15%) y NADIE lo
+# notó 22 días: en halt (y esperando aprobación) run_cycle retornaba ANTES
+# de escanear, así que no se escribían snapshots, el dashboard decía "revisá
+# el cron" y la alerta de Telegram del halt se manda una sola vez. Ahora los
+# indicadores (solo lectura de mercado) se siguen grabando en esos caminos,
+# y el halt se recuerda por Telegram cada HALT_REMINDER_INTERVAL_SECONDS.
+HALT_REMINDER_INTERVAL_SECONDS = int(os.environ.get("HALT_REMINDER_INTERVAL_SECONDS", str(24 * 3600)))
+_CYCLE_FAILURE_STATUSES = {"error", "exchange_error", "config_error"}
+# Retención (15/12/2026): indicator_snapshots crecía ~2000 filas/día sin techo y
+# bot_state acumulaba ~7600 claves poly_notify_*. Se limpia 1 vez por día.
+PRUNE_INTERVAL_SECONDS = int(os.environ.get("PRUNE_INTERVAL_SECONDS", str(24 * 3600)))
+SNAPSHOT_RETENTION_DAYS = int(os.environ.get("SNAPSHOT_RETENTION_DAYS", "30"))
+NOTIFY_RETENTION_DAYS = int(os.environ.get("NOTIFY_RETENTION_DAYS", "14"))
+
+
+def _maybe_prune(db):
+    """Limpieza diaria de telemetría. Nunca lanza ni bloquea el ciclo."""
+    try:
+        last = float(db.get_state("last_prune_ts", "0") or 0)
+        if (time.time() - last) < PRUNE_INTERVAL_SECONDS:
+            return None
+        # Se marca ANTES de ejecutar: si falla, reintenta mañana (no en cada ciclo).
+        db.set_state("last_prune_ts", str(time.time()))
+        return db.prune_telemetry(SNAPSHOT_RETENTION_DAYS, NOTIFY_RETENTION_DAYS)
+    except Exception:
+        return None
+
+
+def _record_market_snapshots(config, db, exchange_client, time_left):
+    """Graba solo los snapshots de indicadores (1 fetch_ohlcv por símbolo, sin
+    señales ni órdenes). Respeta el presupuesto de tiempo y nunca lanza."""
+    snapshots, errors = [], []
+    for symbol in config.all_symbols():
+        if time_left() < 2.0:
+            errors.append("presupuesto de tiempo agotado antes de terminar los snapshots")
+            break
+        try:
+            snap = compute_indicator_snapshot(exchange_client.fetch_ohlcv(symbol))
+            if snap:
+                snapshots.append((symbol, snap))
+        except Exception as e:
+            errors.append(f"{symbol}: {e}")
+    if snapshots:
+        try:
+            db.record_indicator_snapshots(snapshots)
+        except Exception as e:
+            errors.append(f"record_indicator_snapshots: {e}")
+    return snapshots, errors
+
+
+def _maybe_send_halt_reminder(db, notifier, reason):
+    """Recordatorio periódico mientras el circuit breaker siga activo."""
+    if not notifier.enabled:
+        return
+    now = time.time()
+    last = float(db.get_state("halt_reminder_ts", "0") or 0)
+    if last and (now - last) < HALT_REMINDER_INTERVAL_SECONDS:
+        return
+    since = float(db.get_state("halt_ts", "0") or 0)
+    dur = f" desde hace {(now - since) / 86400:.1f} días" if since else ""
+    notifier.send_message(
+        f"⛔ *El bot sigue en HALT*{dur}.\nMotivo: {reason}\n"
+        "No opera ni abre posiciones hasta un reinicio manual (/api/reset_halt)."
+    )
+    db.set_state("halt_reminder_ts", str(now))
+    _touch_notification(db)
+
+
+def _record_cycle_outcome(result):
+    """Deja en bot_state el resultado del último ciclo para que el dashboard
+    distinga halt / espera de aprobación / error / cron caído."""
+    try:
+        db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+        db.set_state("last_cycle", json.dumps({
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "status": (result or {}).get("status"),
+            "detail": str((result or {}).get("detail") or (result or {}).get("reason") or "")[:200],
+        }))
+        _maybe_prune(db)
+    except Exception:
+        pass
+
 # ────────────────────────────────────────────────────────────────────
 # /api/cycle — un ciclo de escaneo, disparado por cron externo
 # ────────────────────────────────────────────────────────────────────
@@ -236,7 +321,14 @@ def run_cycle():
             notifier.send_circuit_breaker(reason)
             db.set_state("halt_notified", "1")
             _touch_notification(db)
-        return {"status": "halted", "reason": reason}
+        else:
+            _maybe_send_halt_reminder(db, notifier, reason)
+        # Halt = no operar, NO dejar de monitorear: seguir grabando indicadores.
+        halted_snaps, halted_errs = _record_market_snapshots(config, db, exchange_client, time_left)
+        result = {"status": "halted", "reason": reason, "snapshots": len(halted_snaps)}
+        if halted_errs:
+            result["errors"] = halted_errs
+        return result
 
     # FIX: acá faltaba gestionar las posiciones abiertas (Trailing Stop y
     # detección de target/stop) — main.py (modo VPS) sí lo hacía, pero
@@ -268,8 +360,12 @@ def run_cycle():
             # mismo cambio más abajo en este archivo y en db.py/supabase_db.py.
             equity = exchange_client.fetch_equity() if config.LIVE_TRADING else (db.last_equity("crypto") or 20.0)
             dd_pct = risk_manager.update_equity_and_check_kill_switch(equity)
-            _maybe_send_heartbeat(db, notifier, equity, dd_pct, [])
-            return {"status": "waiting_for_human_approval"}
+            waiting_snaps, waiting_errs = _record_market_snapshots(config, db, exchange_client, time_left)
+            _maybe_send_heartbeat(db, notifier, equity, dd_pct, waiting_snaps)
+            result = {"status": "waiting_for_human_approval", "snapshots": len(waiting_snaps)}
+            if waiting_errs:
+                result["errors"] = waiting_errs
+            return result
 
     try:
         # AUDITORÍA (07/09/2026): fallback bajado de 10000.0 a 100.0 -- pedido
@@ -494,8 +590,13 @@ async def _cycle_endpoint(request: Request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     try:
         result = run_cycle()
-        return JSONResponse(result, status_code=200)
+        _record_cycle_outcome(result)
+        # Fallos reales -> 5xx para que cron-job.org los marque y avise.
+        # halted / waiting_for_human_approval / no_signal son estados esperados.
+        code = 503 if (result or {}).get("status") in _CYCLE_FAILURE_STATUSES else 200
+        return JSONResponse(result, status_code=code)
     except Exception as e:
+        _record_cycle_outcome({"status": "error", "detail": str(e)})
         return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
 
 @app.get("/api/cycle")
