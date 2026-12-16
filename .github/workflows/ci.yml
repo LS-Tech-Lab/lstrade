@@ -23,6 +23,11 @@ jobs:
       - name: Compile check (sin conectar a ningún exchange)
         run: python -m py_compile config.py db.py supabase_db.py exchange_client.py indicators.py signal_engine.py risk_manager.py trade_planner.py executor.py telegram_notifier.py main.py app.py
 
+      - name: Tests de snapshots resilientes, halt y retención (sin red)
+        run: |
+          pip install pytest
+          python -m pytest -q test_snapshot_resilience.py
+
       - name: Test de lógica con datos sintéticos (sin red)
         run: |
           python -c "
