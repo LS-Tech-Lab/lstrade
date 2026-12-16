@@ -235,6 +235,58 @@ def _maybe_send_halt_reminder(db, notifier, reason):
     _touch_notification(db)
 
 
+# ── NUEVO (16/12/2026): alerta si el historial de precios de Polymarket falla ──
+# El 10/12 el CLOB /prices-history empezó a dar 410 y Polymarket dejó de
+# generar señales 6 días sin que nadie lo notara: el cliente devolvía [] sin
+# ruido. Ahora cada ejecución de /api/polymarket_cycle y /api/polymarket_resolve
+# evalúa si NINGÚN historial llegó útil (con al menos MIN_ATTEMPTS intentos);
+# si eso pasa N ejecuciones seguidas, avisa por Telegram (y repite cada
+# POLY_HISTORY_ALERT_INTERVAL_SECONDS mientras siga roto). Al recuperarse avisa.
+POLY_HISTORY_ALERT_STREAK = int(os.environ.get("POLY_HISTORY_ALERT_STREAK", "3"))
+POLY_HISTORY_ALERT_INTERVAL_SECONDS = int(os.environ.get("POLY_HISTORY_ALERT_INTERVAL_SECONDS", str(24 * 3600)))
+POLY_HISTORY_MIN_ATTEMPTS = 3
+
+
+def _check_polymarket_history_health(db, notifier, client):
+    """Nunca lanza ni bloquea el ciclo. Devuelve el estado evaluado (para tests)."""
+    try:
+        stats = getattr(client, "history_stats", None) or {}
+        ok, empty, fail = stats.get("ok", 0), stats.get("empty", 0), stats.get("fail", 0)
+        streak = int(float(db.get_state("poly_history_fail_streak", "0") or 0))
+        if ok > 0:
+            alert_ts = float(db.get_state("poly_history_alert_ts", "0") or 0)
+            if streak >= POLY_HISTORY_ALERT_STREAK and alert_ts:
+                notifier.send_message("✅ *Polymarket*: el historial de precios volvió a funcionar.")
+                _touch_notification(db)
+            if streak:
+                db.set_state("poly_history_fail_streak", "0")
+            if alert_ts:
+                db.set_state("poly_history_alert_ts", "0")
+            return "healthy"
+        if (empty + fail) < POLY_HISTORY_MIN_ATTEMPTS:
+            return "no_data"  # muy pocos intentos para concluir nada: no toca la racha
+        streak += 1
+        db.set_state("poly_history_fail_streak", str(streak))
+        if streak < POLY_HISTORY_ALERT_STREAK or not notifier.enabled:
+            return "failing"
+        now = time.time()
+        last = float(db.get_state("poly_history_alert_ts", "0") or 0)
+        if last and (now - last) < POLY_HISTORY_ALERT_INTERVAL_SECONDS:
+            return "failing"
+        notifier.send_message(
+            "⚠️ *Polymarket sin historial de precios*\n"
+            f"Las últimas {streak} ejecuciones no obtuvieron ningún historial útil "
+            f"(última: {fail} con error, {empty} vacíos). Mientras tanto no se generan "
+            "señales ni se resuelven las abiertas.\n"
+            "Revisá los logs de Vercel de /api/polymarket\\_cycle y el endpoint de precios de Polymarket."
+        )
+        db.set_state("poly_history_alert_ts", str(now))
+        _touch_notification(db)
+        return "alerted"
+    except Exception:
+        return "error"
+
+
 def _record_cycle_outcome(result):
     """Deja en bot_state el resultado del último ciclo para que el dashboard
     distinga halt / espera de aprobación / error / cron caído."""
@@ -622,10 +674,12 @@ def run_polymarket_cycle():
     top_n = int(os.environ.get("POLYMARKET_SERVERLESS_TOP_N", "15"))
     time_budget = float(os.environ.get("POLYMARKET_TIME_BUDGET_SECONDS", "7.5"))
     request_timeout = float(os.environ.get("POLYMARKET_REQUEST_TIMEOUT_SECONDS", "5"))
-    return run_polymarket_cycle_serverless(
+    result = run_polymarket_cycle_serverless(
         config, client, notifier, db, state_store,
         top_n=top_n, time_budget_seconds=time_budget, request_timeout=request_timeout,
     )
+    _check_polymarket_history_health(db, notifier, client)
+    return result
 
 async def _polymarket_cycle_endpoint(request: Request):
     expected = os.environ.get("CRON_SECRET")
@@ -656,6 +710,7 @@ def run_polymarket_resolve():
     # la misma query (antes se veían 2 GET idénticos a polymarket_signals
     # en los logs de Vercel, uno acá y otro adentro de check_open_signals).
     check_open_signals(db, client, notifier, config, open_signals=open_before)
+    _check_polymarket_history_health(db, notifier, client)
     open_after = db.get_open_polymarket_signals()
     return {
         "status": "ok",

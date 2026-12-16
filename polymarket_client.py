@@ -12,6 +12,12 @@ log = logging.getLogger("polymarket_client")
 
 GAMMA_API = "https://gamma-api.polymarket.com"
 CLOB_API = "https://clob.polymarket.com"
+# NUEVO (16/12/2026): el endpoint CLOB /prices-history empezó a devolver
+# HTTP 410 Gone para TODOS los tokens (visto en los logs de producción de
+# /api/polymarket_cycle y /api/polymarket_resolve). Polymarket publica el
+# reemplazo en la Data API v2: GET /v2/prices-history?token_id=... (ver
+# https://docs.polymarket.com/api-reference/endpoints/data-v2/get-prices-history).
+DATA_API = "https://data-api.polymarket.com"
 
 # Confirmado contra /tags/slug/weather en la API real: {"id":"84","label":"Weather"}.
 # Es el filtro principal en fetch_weather_events — mucho más preciso y barato
@@ -34,6 +40,10 @@ class PolymarketClient:
             "User-Agent": "lstrade-polymarket/1.0",
             "Accept": "application/json"
         })
+        # NUEVO (16/12/2026): resultado de cada fetch_price_history de esta
+        # instancia (útil / vacío / falló). app.py lo usa para alertar por
+        # Telegram si el historial de precios deja de funcionar.
+        self.history_stats = {"ok": 0, "empty": 0, "fail": 0}
 
     def resolve_tag_id(self, slug, timeout=8):
         """Resuelve el id numérico de un tag de Gamma por su slug (ej.
@@ -93,18 +103,67 @@ class PolymarketClient:
             return []
 
     def fetch_price_history(self, token_id, interval="1h", fidelity=60, timeout=15):
+        """Historial de precios [{"t": epoch_seg, "p": precio}, ...] (formato
+        histórico del CLOB, así los consumidores no cambian).
+
+        NUEVO (16/12/2026): primero Data API v2 (/v2/prices-history); el
+        CLOB /prices-history viejo queda solo como respaldo mientras no
+        devuelva 410. Si ambos fallan devuelve [] (mismo contrato de siempre)
+        pero con log.error, para que el fallo sostenido no pase inadvertido.
+        """
+        history = self._fetch_price_history_v2(token_id, interval, fidelity, timeout)
+        if history is None and not getattr(self, "_clob_history_gone", False):
+            history = self._fetch_price_history_clob(token_id, interval, fidelity, timeout)
+        if history is None:
+            self.history_stats["fail"] += 1
+            log.error(f"Sin historial de precios para token {str(token_id)[:12]}... (Data API v2 y CLOB fallaron)")
+            return []
+        self.history_stats["ok" if history else "empty"] += 1
+        return history
+
+    def _fetch_price_history_v2(self, token_id, interval, fidelity, timeout):
+        """Devuelve la lista de puntos (puede ser vacía) o None si la request falló."""
+        # La API v2 pide el ancho de bucket en SEGUNDOS (60..86400); el CLOB
+        # viejo pedía fidelity en MINUTOS. interval=max/all con buckets finos
+        # solo sirve 30 días, así que para "toda la vida" del mercado se usa
+        # como mínimo el bucket de 3h (10800), que es permanente.
+        bucket = max(60, min(86400, int(fidelity) * 60))
+        if interval in ("max", "all"):
+            bucket = max(bucket, 10800)
+        params = {"token_id": token_id, "interval": interval, "bucket_seconds": bucket}
+        points = []
+        try:
+            for _ in range(20):  # tope defensivo de páginas
+                resp = self.session.get(f"{DATA_API}/v2/prices-history", params=params, timeout=timeout)
+                resp.raise_for_status()
+                body = resp.json()
+                for pt in body.get("data") or []:
+                    if pt.get("timestamp") is not None and pt.get("price") is not None:
+                        points.append({"t": int(pt["timestamp"]), "p": float(pt["price"])})
+                nxt = (body.get("pagination") or {}).get("next_cursor")
+                if not nxt:
+                    return points
+                params = {"cursor": nxt}
+            return points
+        except Exception as e:
+            log.warning(f"Error fetching price history (v2): {e}")
+            return None
+
+    def _fetch_price_history_clob(self, token_id, interval, fidelity, timeout):
+        """Endpoint CLOB legacy. Devuelve lista o None si falló; recuerda el 410."""
         try:
             resp = self.session.get(
                 f"{CLOB_API}/prices-history",
                 params={"market": token_id, "interval": interval, "fidelity": fidelity},
                 timeout=timeout
             )
+            if resp.status_code == 410:
+                self._clob_history_gone = True
             resp.raise_for_status()
-            data = resp.json()
-            return data.get("history", [])
+            return resp.json().get("history", [])
         except Exception as e:
-            log.warning(f"Error fetching price history: {e}")
-            return []
+            log.warning(f"Error fetching price history (CLOB): {e}")
+            return None
 
     def fetch_order_book_liquidity(self, token_id, timeout=15):
         """Suma el notional (price*size) de bids+asks del order book de un token

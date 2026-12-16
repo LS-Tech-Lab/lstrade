@@ -1,0 +1,26 @@
+fix(polymarket): historial de precios vía Data API v2 + alerta por Telegram si falla
+
+El 10/12 el endpoint CLOB /prices-history empezó a responder 410 Gone para
+todos los tokens. fetch_price_history() lo convertía en [] sin ruido, así que
+Polymarket dejó de generar señales y de resolver las abiertas durante ~6 días
+sin que nadie lo notara (el cron seguía corriendo).
+
+- polymarket_client: fetch_price_history() usa primero la Data API v2
+  (GET data-api.polymarket.com/v2/prices-history) y devuelve el mismo formato
+  [{"t","p"}], así que los consumidores no cambian. fidelity (min) se convierte
+  a bucket_seconds; interval=max usa buckets de 3h (los finos solo sirven 30
+  días). El CLOB viejo queda de respaldo y se descarta tras un 410. Pagina por
+  cursor y registra log.error si ambos fallan. Cuenta resultados útiles /
+  vacíos / fallidos en history_stats.
+- app: _check_polymarket_history_health() en /api/polymarket_cycle y
+  /api/polymarket_resolve. Si una ejecución con >=3 intentos no obtiene ningún
+  historial útil, suma a una racha en bot_state; al llegar a
+  POLY_HISTORY_ALERT_STREAK (3) avisa por Telegram, repite cada
+  POLY_HISTORY_ALERT_INTERVAL_SECONDS (24h) y avisa al recuperarse. Nunca
+  lanza ni bloquea el ciclo.
+- tests: test_polymarket_prices_history.py (9 casos, sin red).
+- .env.example: documenta las dos variables nuevas.
+
+Notas: para mercados resueltos la v2 agrega al final de la serie un punto de
+liquidación (precio 0/1); polymarket_backtest pasa de buckets de 1h a 3h con
+interval=max.
