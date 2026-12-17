@@ -39,6 +39,15 @@ for (const n of nombres) {
     assert.match(html, /<main id="clase">/, `${donde}: falta <main>`);
     assert.match(html, /<nav class="nav" aria-label=/, `${donde}: falta <nav> con nombre`);
     assert.equal((html.match(/<li><a href="#\d+">/g) ?? []).length, total, `${donde}: el índice debe tener un enlace por diapositiva`);
+  } else if (layout === 'vistas') {
+    assert.ok(total >= 2, `${donde}: debe declarar al menos 2 diapositivas con add(...)`);
+    for (const [etq, re] of [['<head', /<head\b/g], ['<title', /<title\b/g], ['<meta charset', /<meta charset/g], ['<meta viewport', /<meta name="viewport"/g], ['<style', /<style\b/g]] as const) {
+      assert.equal((html.match(re) ?? []).length, 1, `${donde}: debe haber una sola etiqueta ${etq}`);
+    }
+    assert.match(html, /<main id="main">/, `${donde}: falta <main>`);
+    for (const id of ['bPrev', 'bNext', 'bIdx', 'bTheme', 'clk']) assert.match(html, new RegExp(`id="${id}"`), `${donde}: falta el control #${id}`);
+    assert.match(html, /history\.replaceState/, `${donde}: debe guardar la diapositiva en la dirección`);
+    assert.doesNotMatch(html, /Math\.random|\bfetch\(/, `${donde}: no debe usar azar ni conexiones`);
   } else {
     const secciones = html.match(/<section class="slide[ "][^>]*>/g) ?? [];
     assert.equal(secciones.length, total, `${donde}: el número de diapositivas no coincide`);

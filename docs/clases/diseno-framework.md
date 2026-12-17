@@ -123,12 +123,12 @@ Hoy las pruebas del repo son scripts de node (`npm run test:*`), y no hay Playwr
 | `modelado-bd-clase-db-browser` | Migrada (piloto) | `slide` |
 | `modelado-bd-clases-5-y-6` | Migrada | `presentacion` |
 | `ingenieria-social` | Pendiente | — |
-| `modelos-de-proceso-y-requerimientos` | Revisada; decisión pendiente (punto 6) | no encaja |
+| `modelos-de-proceso-y-requerimientos` | Migrada | `vistas` |
 | `tia-942-centro-de-computo` | Pendiente | — |
 
-- Hecho: runtime del layout `slide` (navegación, teclado, índice, tema, anuncios, ejercicios, pestañas, demostraciones) y del layout `presentacion` (escenario escalado, reloj, temporizadores, cuatro tipos de ejercicio), temas `modelado-bd` y `modelado-bd-presentacion`, constructor y prueba.
+- Hecho: layout `vistas` (motor, contenido y tema `sistemas-i`); runtime del layout `slide` (navegación, teclado, índice, tema, anuncios, ejercicios, pestañas, demostraciones) y del layout `presentacion` (escenario escalado, reloj, temporizadores, cuatro tipos de ejercicio), temas `modelado-bd` y `modelado-bd-presentacion`, constructor y prueba.
 - La clase 5 y 6 se verificó contra la original: mismo CSS, mismo HTML de las 23 diapositivas, progreso e índice, y 33 instantáneas de comportamiento iguales (teclado, índice, ejercicios, casos, reloj, temporizador). Único cambio: la clave del tema pasó de `bd56-theme` a `clase-tema` (se siguen leyendo las claves antiguas).
-- Pendiente: migrar las 3 clases restantes (cada una trae su tema), layouts `card`/`scroll`/`split`, y las decisiones de la sección 13.
+- Pendiente: migrar las 2 clases restantes (cada una trae su tema), layouts `card`/`scroll`/`split`, y las decisiones de la sección 13.
 
 ## 13. Decisiones nuevas
 
@@ -137,8 +137,8 @@ Hoy las pruebas del repo son scripts de node (`npm run test:*`), y no hay Playwr
 3. **Progreso de la lista de verificación.** No se guarda al recargar (la plataforma solo guarda la diapositiva). Se puede agregar si se desea.
 4. **Dos paletas en la misma unidad.** `modelado-bd` (autoestudio) y `modelado-bd-presentacion` (clases 5 y 6) usan colores distintos. Se mantuvieron para no alterar el diseño. Propuesta: unificarlas en un solo tema de unidad cuando se decida la identidad visual.
 5. **Presentación 5 y 6: accesibilidad por revisar.** Se conservó el comportamiento original. Con navegador conviene revisar: el índice (`role="dialog"`) no atrapa el foco; el anuncio del cambio de diapositiva depende del contador `aria-live`; y el contraste del tema (no se midió).
-6. **`modelos-de-proceso-y-requerimientos` no encaja en los layouts actuales.** Es una aplicación con estado que repinta cada diapositiva en cada clic (ver `inventario.md`). Opciones:
-   - **A. Tercer layout `vistas`:** mover el código casi tal cual a `clases-src/runtime-vistas/` y sacar a datos solo lo estático (modelos, ilustraciones, textos). Ganancia moderada; se puede comprobar comparando el HTML de las 23 diapositivas contra la original.
-   - **B. Dejarla como está** y aplicar solo correcciones puntuales: `lang`, `<head>` ordenado, metadatos y clave de tema unificada, con prueba de estructura.
-   - **C. Seguir con otra clase** (`ingenieria-social` o `tia-942`) y volver a esta después.
-   Recomendación: **B** para esta clase. El valor del framework está en las clases que se editan seguido; migrar una clase con lógica propia exige reescribirla o envolverla sin ganar mantenimiento.
+6. **`modelos-de-proceso-y-requerimientos`: resuelto con el layout `vistas`.** La clase repinta cada diapositiva según el estado, así que no cabía en `slide` ni `presentacion`. Criterio del propietario: no perder ninguna función, mantener compatibilidad con la plataforma y poder agregar funciones a futuro. Se separó el motor (`clases-src/runtime-vistas/`: estado, reloj, temporizadores, quiz, pick, vf, howto, head, pintado, escala, navegación, notas, índice y teclado) del contenido (`.contenido.js`) y del tema `sistemas-i`. Se verificó contra la original con 478 comparaciones del HTML completo (cada diapositiva, cada control, modo estudiante y modo docente, notas, índice, teclado, tema y reloj): 0 diferencias.
+   - Se corrigió el documento: un solo `<head>`, `<title>`, `<meta charset>` y `<meta viewport>`; `lang="es"`; metadatos (descripción, autor, fecha, unidad).
+   - Cambio de comportamiento: el tema ahora se recuerda (`clase-tema`).
+   - Se conservó tal cual: los botones «Docente» y «Notas» están ocultos en el marcado (`display:none`); las notas se abren con la tecla N. El reloj de 135 minutos está escrito en el motor (pendiente: pasarlo a configuración).
+   - Pendiente de accesibilidad (sin cambios por ahora): la barra de progreso es `aria-hidden`; el cambio de diapositiva no se anuncia; el índice y las notas son capas sin trampa de foco.

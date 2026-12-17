@@ -7,6 +7,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 import { esc, t, plano, diapositiva } from '../clases-src/componentes.mjs';
 import { construirPresentacion } from '../clases-src/layout-presentacion.mjs';
+import { construirVistas } from '../clases-src/layout-vistas.mjs';
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(RAIZ, 'clases-src');
@@ -14,7 +15,7 @@ const leer = (...r) => readFileSync(join(SRC, ...r), 'utf8').trim();
 
 const RUNTIME = ['navegacion.js', 'tema.js', 'accesibilidad.js', 'ejercicios.js', 'interactivos.js', 'inicio.js'];
 const ESTILOS = ['base.css', 'componentes.css', 'a11y.css'];
-const LAYOUTS = ['slide', 'presentacion'];
+const LAYOUTS = ['slide', 'presentacion', 'vistas'];
 const HOJA_FUENTES = '<link rel="stylesheet" href="/clases-fuentes/fuentes.css">'; // la misma que pone preparar-clase
 
 /** Tokens sueltos que una clase cambia sobre el tema de su unidad. */
@@ -50,6 +51,11 @@ export async function construir(nombre) {
   if (d.layout === 'presentacion') {
     const css = [leer('temas', `${d.tema.base}.css`), leer('estilos', 'presentacion.css'), ajustes(d.tema)].filter(Boolean).join('\n');
     return { ...construirPresentacion({ d, nombre, css, src: SRC, hojaFuentes: HOJA_FUENTES }), layout: 'presentacion' };
+  }
+
+  if (d.layout === 'vistas') {
+    const css = [leer('temas', `${d.tema.base}.css`), leer('estilos', 'vistas.css'), ajustes(d.tema)].filter(Boolean).join('\n');
+    return { ...construirVistas({ d, nombre, css, src: SRC, hojaFuentes: HOJA_FUENTES }), layout: 'vistas' };
   }
 
   const ctx = {

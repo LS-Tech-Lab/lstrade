@@ -9,7 +9,8 @@ clases-src/
   estilos/     base, componentes y accesibilidad (comunes)
   runtime/     navegación, tema, accesibilidad, ejercicios y demostraciones (comunes)
   runtime-presentacion/  motor del layout «presentacion» (escenario escalado, reloj, temporizadores, ejercicios)
-  componentes.mjs, componentes-presentacion.mjs, layout-presentacion.mjs   convierten los datos en HTML al construir
+  runtime-vistas/        motor del layout «vistas» (estado, quiz, pick, vf, temporizadores, notas, índice)
+  componentes.mjs, componentes-presentacion.mjs, layout-presentacion.mjs, layout-vistas.mjs   convierten los datos en HTML al construir
 ```
 
 - Construir: `node scripts/construir-clase.mjs [nombre]` (sin nombre: todas).

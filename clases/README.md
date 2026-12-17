@@ -32,7 +32,7 @@ La clase es material de estudio. La entrega se hace como taller en la plataforma
 
 ## Clases generadas desde `clases-src/`
 
-`modelado-bd-clase-db-browser.html` y `modelado-bd-clases-5-y-6.html` se generan desde `clases-src/clases/<nombre>.data.js`. **No se edita a mano**: se cambia el origen y se ejecuta `node scripts/construir-clase.mjs <nombre>`. Guía: `docs/clases/guia-autoria.md`. Las otras tres clases siguen siendo HTML editables hasta que se migren.
+`modelado-bd-clase-db-browser.html`, `modelado-bd-clases-5-y-6.html` y `modelos-de-proceso-y-requerimientos.html` se generan desde `clases-src/clases/<nombre>.data.js`. **No se edita a mano**: se cambia el origen y se ejecuta `node scripts/construir-clase.mjs <nombre>`. Guía: `docs/clases/guia-autoria.md`. Las otras dos clases (`ingenieria-social`, `tia-942`) siguen siendo HTML editables hasta que se migren.
 
 ## Agregar o cambiar una clase
 

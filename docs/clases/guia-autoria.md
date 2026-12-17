@@ -18,6 +18,8 @@ Para crear o editar una clase **sin tocar el runtime**. Cada clase es un archivo
 - **`slide`** (por defecto): clase para estudiar a su ritmo, con secciones y bloques (esta guía). Ejemplo: `modelado-bd-clase-db-browser.data.js`.
 - **`presentacion`**: presentación guiada por el docente, con reloj de clase, temporizador por ejercicio y ejercicios de varios tipos. Ejemplo: `modelado-bd-clases-5-y-6.data.js`. Se escribe con `add(bloque, título, contenido)`, las funciones `T()` (tabla), `F()` (qué es · ejemplo · cuidado) y `EXS()` (ejercicio guiado), y los datos de ejercicios (`EXD`) y casos (`CASES`) al final del archivo. El contenido es HTML de confianza: se escribe sin datos de usuarios.
 
+- **`vistas`**: clase con vistas que cambian según lo que se toca (votaciones, ejercicios con respuesta, temporizadores, notas del docente con la tecla N, reloj de 135 minutos). Ejemplo: `modelos-de-proceso-y-requerimientos.data.js` + `.contenido.js`. El archivo `.data.js` lleva solo los metadatos y apunta al `.contenido.js`, que se escribe en JavaScript con las piezas del motor: `add(parte, título, vista(i), alAccionar(a, elemento, i))`, `S(i)` (estado de la diapositiva), `st` (estado de la clase), `head()`, `quiz()`, `pick()`, `vf()`, `howto()`, `timer()` y `esc()`. Es el layout para agregar funciones nuevas: se suman al motor (`clases-src/runtime-vistas/`) y todas las clases `vistas` las reciben.
+
 Lo que sigue describe el layout `slide`.
 
 ## 3. Estructura mínima

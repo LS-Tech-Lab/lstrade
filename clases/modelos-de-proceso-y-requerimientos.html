@@ -1,0 +1,921 @@
+<!DOCTYPE html>
+<!-- Generado con scripts/construir-clase.mjs desde clases-src/clases/modelos-de-proceso-y-requerimientos.data.js. No editar a mano: cambia el origen y vuelve a construir. -->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Modelos de Proceso y Requerimientos</title>
+<meta name="description" content="Clase de Sistemas I: modelos de proceso (cascada, prototipo, incremental, espiral), Proceso Unificado, enfoque ágil y Scrum, y cómo escribir requerimientos claros, con ejercicios y notas para el docente.">
+<meta name="author" content="Ing. Luis Solorzano">
+<meta name="date" content="2026-12-16">
+<meta name="unidad-curricular" content="Sistemas I">
+<script>
+(function(){
+  try{ var t=localStorage.getItem('clase-tema'); if(t==='dark'||t==='light') document.documentElement.setAttribute('data-theme',t); }catch(e){}
+})();
+</script>
+<style>
+/* Tema de la unidad «Sistemas I»: concepto editorial (blanco, tinta casi negra y un golpe de lima) con un color por modelo de proceso. */
+/* Concepto: minimalismo editorial. Blanco puro, tinta casi negra, tipografía enorme y un solo golpe de lima; los colores de modelo se usan puros y planos. */
+:root{
+  --bg:#FFFFFF; --panel:#F3F3F6; --ink:#0B0B10; --muted:#6A6A78; --line:#E3E3E9; --lime:#D4FF2A; --limeink:#0B0B10;
+  --c-casc:#2563FF; --c-proto:#FF7A00; --c-incr:#00B36B; --c-esp:#8B3DFF; --c-usdp:#FF3B30; --c-agil:#FFD000;
+  --ok:#0A8F55; --bad:#D62F2F; --okbg:#DDF6E8; --badbg:#FFE3E1; --mark:#FFD6D2;
+  --f-display:'Bricolage Grotesque','Arial Narrow',Arial,sans-serif;
+  --f-body:'Instrument Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --f-mono:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#09090C; --panel:#17171D; --ink:#F4F4F7; --muted:#9A9AA8; --line:#2A2A33; --lime:#D4FF2A; --limeink:#0B0B10;
+  --c-casc:#5B8CFF; --c-proto:#FF9A3D; --c-incr:#27D88C; --c-esp:#B07BFF; --c-usdp:#FF6B61; --c-agil:#FFDB33;
+  --ok:#4EE09A; --bad:#FF7B7B; --okbg:#0F3A28; --badbg:#46191F; --mark:#5A2229; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#09090C; --panel:#17171D; --ink:#F4F4F7; --muted:#9A9AA8; --line:#2A2A33; --lime:#D4FF2A; --limeink:#0B0B10;
+  --c-casc:#5B8CFF; --c-proto:#FF9A3D; --c-incr:#27D88C; --c-esp:#B07BFF; --c-usdp:#FF6B61; --c-agil:#FFDB33;
+  --ok:#4EE09A; --bad:#FF7B7B; --okbg:#0F3A28; --badbg:#46191F; --mark:#5A2229; color-scheme:dark}
+/* Layout «vistas»: marco, diapositiva escalada, tarjetas, ejercicios, temporizadores, índice y notas. */
+/* Reglas base que la plataforma ya aplicaba a esta clase. */
+:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:18px;line-height:1.5}
+button{font:inherit;color:inherit;cursor:pointer}
+textarea,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.gut{padding-left:max(20px,env(safe-area-inset-left,0px));padding-right:max(20px,env(safe-area-inset-right,0px))}
+#app{height:100%;display:grid;grid-template-rows:auto 1fr auto}
+
+.top{display:flex;align-items:center;gap:14px;padding-block:14px;background:var(--bg)}
+.brand{font:500 12px/1 var(--f-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+.part{font:500 12px/1 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;padding:6px 10px;border-radius:999px;background:var(--lime);color:var(--limeink);white-space:nowrap}
+.sp{flex:1}
+.ghost{background:var(--panel);border:0;border-radius:999px;padding:8px 16px;font-size:14px;font-weight:500}
+.ghost:hover{background:var(--ink);color:var(--bg)}
+.prog{height:3px;display:flex;gap:3px;padding-inline:max(20px,env(safe-area-inset-left,0px))}
+.prog i{flex:1;background:var(--line);border-radius:2px}
+.prog i.on{background:var(--ink)}
+
+main{overflow-y:auto;background-color:color-mix(in srgb,var(--tintc,transparent) 9%,var(--bg));transition:background-color .4s}
+.slide{position:relative;max-width:1180px;margin:0 auto;padding-block:36px 56px;display:flex;flex-direction:column;gap:28px}
+.slide::after{content:attr(data-n);position:absolute;top:10px;right:0;font:800 clamp(90px,17vw,220px)/.9 var(--f-display);color:transparent;-webkit-text-stroke:1.5px color-mix(in srgb,var(--muted) 38%,transparent);pointer-events:none;z-index:0}
+.slide>*{min-width:0;position:relative;z-index:1}
+.kick{font:500 13px/1 var(--f-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+h2{font:800 clamp(38px,7.2vw,92px)/.98 var(--f-display);letter-spacing:-.035em;margin:14px 0 0;text-wrap:balance;max-width:14ch}
+h2.wide{max-width:20ch;font-size:clamp(34px,5.6vw,72px)}
+h3{font:800 24px/1.1 var(--f-display);letter-spacing:-.02em;margin:0}
+p{margin:0}
+.lead{font-size:20px;color:var(--muted);max-width:56ch}
+.note{font-size:16px;color:var(--muted);max-width:64ch}
+.mono{font-family:var(--f-mono)}
+
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))}
+.g4{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.card{background:var(--panel);border-radius:22px;padding:24px;display:flex;flex-direction:column;gap:12px;border:0}
+.card.m::before{content:"";width:44px;height:10px;border-radius:6px;background:var(--m)}
+.card.m svg{color:var(--m)}
+.card.dim{opacity:.35}
+.card.hi{background:var(--bg);box-shadow:inset 0 0 0 3px var(--m)}
+button.card{text-align:left;cursor:pointer}
+button.card:hover{box-shadow:inset 0 0 0 2px var(--ink)}
+.lbl{font:500 12px/1.2 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.dl{display:grid;gap:8px;font-size:17px}
+.dl b{font-weight:700}
+.btn{background:var(--ink);color:var(--bg);border:0;border-radius:999px;padding:12px 22px;font-weight:600}
+.btn:hover{background:var(--lime);color:var(--limeink)}
+.btn.alt{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+.btn.alt:hover{background:var(--ink);color:var(--bg)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.chip{border:0;background:var(--panel);border-radius:999px;padding:9px 18px;font-size:16px;font-weight:500}
+button.chip:hover{box-shadow:inset 0 0 0 2px var(--ink)}
+.chip.on{background:var(--lime);color:var(--limeink);box-shadow:none}
+.opt{background:var(--bg);border:0;box-shadow:inset 0 0 0 2px var(--line);border-radius:14px;padding:12px 16px;text-align:left;font-weight:600;display:flex;align-items:center;gap:10px}
+.opt:hover{box-shadow:inset 0 0 0 2px var(--ink)}
+.opt.m::before{content:"";width:12px;height:12px;border-radius:50%;background:var(--m);flex:none}
+.opt.ok{background:var(--okbg);box-shadow:inset 0 0 0 2px var(--ok)}
+.opt.bad{background:var(--badbg);box-shadow:inset 0 0 0 2px var(--bad)}
+.fb{padding:14px 18px;border-radius:14px;font-size:17px}
+.fb.ok{background:var(--okbg)}
+.fb.bad{background:var(--badbg)}
+.q{display:flex;flex-direction:column;gap:12px}
+.q .p{font:700 20px/1.25 var(--f-body)}
+.timer{display:inline-flex;align-items:center;gap:10px;background:var(--ink);color:var(--bg);border-radius:999px;padding:6px 8px 6px 20px}
+.timer .t{font:500 26px/1 var(--f-mono);min-width:3.2ch;font-variant-numeric:tabular-nums}
+.timer.end{background:var(--bad);color:#fff}
+.timer button{padding:7px 14px;font-size:14px;background:rgba(255,255,255,.16);color:inherit}
+.timer button:hover{background:var(--lime);color:var(--limeink)}
+.bigtimer .t{font-size:clamp(56px,15vw,150px);letter-spacing:-.03em}
+.bigtimer{padding:16px 20px 16px 28px;gap:12px 20px;flex-wrap:wrap;justify-content:center;max-width:100%}
+.pausa{display:grid;place-items:center;gap:20px;text-align:center;padding-block:6vh;min-width:0}
+.pausa h2{max-width:100%}
+table{border-collapse:collapse;width:100%}
+th,td{padding:16px 14px;text-align:left;vertical-align:top;font-size:17px;border-bottom:1px solid var(--line)}
+th{font:500 12px/1.2 var(--f-mono);text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+.tw{overflow-x:auto}
+tr.rowm td:first-child{font:800 22px/1.1 var(--f-display);letter-spacing:-.02em;position:relative;padding-left:30px}
+tr.rowm td:first-child::before{content:"";position:absolute;left:6px;top:20px;width:14px;height:14px;border-radius:50%;background:var(--m)}
+tr.rowm{cursor:pointer}
+tr.rowm:hover td{background:var(--panel)}
+tr.rowm.dim{opacity:.3}
+mark{background:var(--mark);color:inherit;border-radius:4px;padding:0 4px;text-decoration:underline wavy var(--bad)}
+textarea{width:100%;min-height:90px;background:var(--bg);border:0;box-shadow:inset 0 0 0 2px var(--line);border-radius:14px;padding:12px 14px;resize:vertical}
+textarea:focus{box-shadow:inset 0 0 0 2px var(--ink);outline:none}
+select{background:var(--lime);color:var(--limeink);border:0;border-radius:10px;padding:2px 10px;font-weight:700;max-width:100%}
+.fill{font:600 clamp(22px,3.4vw,38px)/1.9 var(--f-display);letter-spacing:-.015em;max-width:24em}
+.fill select{font:700 .8em var(--f-body)}
+input[type=checkbox]{accent-color:var(--ink)}
+input[type=range]{accent-color:var(--ink)}
+
+.steps{display:flex;flex-wrap:wrap;gap:10px}
+.step{flex:1 1 140px;display:flex;flex-direction:column;align-items:flex-start;gap:20px;background:var(--panel);border:0;border-radius:22px;padding:18px}
+.step .n{font:800 40px/1 var(--f-display);letter-spacing:-.03em;color:var(--muted)}
+.step span:last-child{font-weight:700}
+.step:hover{box-shadow:inset 0 0 0 2px var(--ink)}
+.step.on{background:var(--lime);color:var(--limeink)}
+.step.on .n{color:var(--limeink)}
+
+.floors{display:flex;flex-direction:column-reverse;gap:6px}
+.floor{display:flex;gap:14px;align-items:baseline;text-align:left;background:var(--panel);border:0;border-radius:16px;padding:16px 18px}
+.floor b{font:800 24px/1 var(--f-display);letter-spacing:-.02em}
+.floor:hover{box-shadow:inset 0 0 0 2px var(--ink)}
+.floor.on{background:var(--c-usdp);color:#fff}
+.found{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:6px}
+.found div{background:var(--ink);color:var(--bg);padding:14px;border-radius:12px;text-align:center;font-weight:700;font-size:16px}
+
+.bal{display:grid;grid-template-columns:1fr 130px 1fr;align-items:center;gap:12px;background:var(--panel);border:0;border-radius:22px;padding:18px 22px;cursor:pointer;text-align:center;width:100%}
+.bal .l{font:800 22px/1.1 var(--f-display);letter-spacing:-.02em}
+.bal .r{color:var(--muted);font-size:17px}
+.beam{position:relative;height:46px}
+.beam i{position:absolute;left:8px;right:8px;top:20px;height:6px;background:var(--ink);border-radius:3px;transition:transform .5s;transform:rotate(0)}
+.beam.go i{transform:rotate(-9deg)}
+.beam u{position:absolute;left:50%;top:22px;width:0;height:0;border:11px solid transparent;border-top:0;border-bottom:22px solid var(--c-agil);transform:translateX(-50%)}
+.bal.go{box-shadow:inset 0 0 0 3px var(--c-agil)}
+.bal:hover{box-shadow:inset 0 0 0 2px var(--ink)}
+@media(max-width:560px){.bal{grid-template-columns:1fr 64px 1fr;padding:14px}.bal .l{font-size:17px}.bal .r{font-size:15px}}
+
+.flow{display:flex;flex-wrap:wrap;gap:8px}
+.flow button{flex:1 1 150px;background:var(--panel);border:0;border-radius:14px;padding:14px;font-weight:700;font-size:16px}
+.flow button:hover{box-shadow:inset 0 0 0 2px var(--ink)}
+.flow button.on{background:var(--c-agil);color:#1B1600}
+.pill{display:inline-block;font:500 12px var(--f-mono);padding:3px 8px;border-radius:999px;background:var(--panel)}
+
+.funnel{display:flex;flex-direction:column;align-items:center;gap:6px}
+.fn{padding:16px 20px;text-align:center;background:var(--panel);border-radius:16px}
+.fn.a{width:100%}.fn.b{width:78%}.fn.c{width:56%}
+.fn.s{background:var(--ink);color:var(--bg)}
+.fn.s .lbl{color:var(--lime)}
+
+.story{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 14px;align-items:center;background:var(--panel);border-radius:18px;padding:16px 20px}
+.story b{font:800 20px/1.2 var(--f-display);letter-spacing:-.01em}
+.seg{display:flex;gap:4px;flex-wrap:wrap;background:var(--bg);padding:4px;border-radius:18px}
+.seg button{flex:1 1 auto;border:0;background:transparent;border-radius:999px;padding:6px 12px;font-size:14px;font-weight:500;color:var(--muted)}
+.seg button.on{background:var(--ink);color:var(--bg)}
+.story label{font-size:15px;font-weight:600;display:flex;gap:8px;align-items:center;white-space:nowrap}
+.story .seg{grid-column:1/-1}
+
+.pager{display:flex;align-items:center;gap:12px;padding-block:14px;background:var(--bg)}
+.pager .cnt{font:500 14px var(--f-mono);color:var(--muted)}
+.btn.nav{min-width:56px;padding-inline:22px}
+.btn[disabled]{opacity:.25;cursor:default;pointer-events:none}
+
+.idx{position:fixed;inset:0;background:rgba(5,5,10,.55);z-index:20;display:flex;justify-content:flex-end}
+.idx[hidden]{display:none}
+.idx>div{background:var(--bg);width:min(440px,100%);height:100%;overflow-y:auto;padding:22px;padding-top:max(22px,env(safe-area-inset-top,0px));display:flex;flex-direction:column;gap:4px}
+.idx .g{font:500 12px var(--f-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-top:18px}
+.idx button.it{display:flex;gap:14px;text-align:left;background:none;border:0;border-radius:12px;padding:10px 12px;font-weight:500}
+.idx button.it:hover{background:var(--panel)}
+.idx button.it.cur{background:var(--lime);color:var(--limeink)}
+.idx .num{font-family:var(--f-mono);width:2ch;text-align:right;opacity:.6}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* modo pantalla completa: la diapositiva se escala para caber sin scroll */
+html.fit main{overflow:hidden;position:relative}
+html.fit .slide{position:absolute;left:0;top:0;width:1180px;max-width:none;margin:0;padding:20px 0 16px;gap:16px;transform-origin:0 0}
+html.fit h2{font-size:52px;margin-top:6px;max-width:18ch}
+html.fit h2.wide{font-size:44px;max-width:26ch}
+html.fit .slide::after{font-size:140px;top:4px}
+html.fit .lead{font-size:18px}
+html.fit .card{padding:16px 18px;gap:8px;border-radius:18px}
+html.fit .dl{font-size:16px;gap:5px}
+html.fit h3{font-size:21px}
+html.fit .fill{font-size:30px;line-height:1.8}
+html.fit .bigtimer .t{font-size:120px}
+html.fit .q{gap:8px}
+html.fit .q .p{font-size:18px}
+html.fit .opt{padding:8px 12px;font-size:16px}
+html.fit th,html.fit td{padding:10px 12px;font-size:16px}
+html.fit .step{padding:14px;gap:10px}
+html.fit .step .n{font-size:32px}
+html.fit .bal{padding:10px 18px}
+html.fit .story{padding:10px 16px}
+html.fit .fb{padding:9px 14px;font-size:16px}
+html.fit .pausa{padding-block:30px}
+html.fit textarea{min-height:60px}
+html.fit .floor{padding:12px 16px}
+html.fit .flow button{padding:10px}
+html.fit .top{padding-block:10px}
+html.fit .pager{padding-block:8px}
+html.fit .btn.nav{padding-block:9px}
+html.fit .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+html.fit .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+html.fit .g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+html.fit .q .grid{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))!important}
+
+/* ilustraciones y animación */
+.ill{width:100%;max-width:260px;height:auto;display:block}
+.ill text{font-family:var(--f-body)}
+.pop{animation:pop 3.6s infinite}
+@keyframes pop{0%{opacity:.12}16%,82%{opacity:1}100%{opacity:.12}}
+.dash{animation:dash 1.4s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-18}}
+.draw{animation:draw 4.5s ease-in-out infinite}
+@keyframes draw{0%{stroke-dasharray:1;stroke-dashoffset:1}70%,100%{stroke-dasharray:1;stroke-dashoffset:0}}
+.spin{transform-origin:110px 110px;animation:spin 24s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.ring{width:100%;max-width:270px;margin:0 auto;display:block}
+.ring text{font-family:var(--f-body)}
+.ring g:focus-visible{outline:none}
+.ring g:focus-visible circle{stroke:var(--ink);stroke-width:4}
+.slide.enter>*{animation:rise .45s both}
+.slide.enter>*:nth-child(2){animation-delay:.05s}.slide.enter>*:nth-child(3){animation-delay:.1s}
+.slide.enter>*:nth-child(4){animation-delay:.15s}.slide.enter>*:nth-child(n+5){animation-delay:.2s}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}}
+/* barra: reloj, docente, notas */
+.ghost.on{background:var(--lime);color:var(--limeink)}
+#clk{font:500 13px var(--f-mono);font-variant-numeric:tabular-nums}
+#clk.run{background:var(--ink);color:var(--bg)}
+#clk.over{background:var(--bad);color:#fff}
+.nt h3{margin-bottom:6px}
+.nt p{font-size:17px;margin-top:10px}
+@media(max-width:700px){.brand{display:none}.top{gap:8px;flex-wrap:wrap}.ghost{padding:7px 11px;font-size:13px}}
+/* nuevas piezas */
+.formula{font:500 clamp(16px,2.2vw,22px)/1.4 var(--f-mono)}
+.ck{display:grid;gap:8px}
+.big{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.big button{padding:16px;font:800 22px var(--f-display);border-radius:16px;border:0;background:var(--ink);color:var(--bg)}
+.big button:hover{background:var(--lime);color:var(--limeink)}
+.q-big{font:800 clamp(24px,3.6vw,40px)/1.1 var(--f-display);letter-spacing:-.02em}
+.res{background:var(--m);color:#fff}
+.res.y{color:#1B1600}
+.res .lbl{color:inherit;opacity:.8}
+.tag{display:inline-block;font:700 12px var(--f-mono);padding:4px 10px;border-radius:999px;background:var(--panel)}
+html.fit .ring{max-width:230px}
+html.fit .ill{max-width:240px}
+html.fit .q-big{font-size:34px}
+html.fit .big button{padding:12px}
+
+/* prácticas guiadas */
+.howto ol{margin:0;padding-left:0;list-style:none;display:grid;gap:8px;counter-reset:h}
+.howto li{counter-increment:h;display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start;font-size:17px}
+.howto li::before{content:counter(h);width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font:700 14px var(--f-mono)}
+.goal{background:var(--lime);color:var(--limeink);border-radius:12px;padding:9px 14px;font-size:16px}
+.split{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+@media(max-width:800px){.split{grid-template-columns:1fr}}
+.stack{display:grid;gap:14px;align-content:start}
+.part3{flex:1 1 220px;text-align:left;background:var(--panel);border:0;border-radius:16px;padding:14px 16px;font:700 19px/1.25 var(--f-display);letter-spacing:-.01em;box-shadow:inset 0 -6px 0 var(--m);display:flex;flex-direction:column;gap:6px}
+.part3 .lbl{color:inherit;opacity:.7}
+.part3.on{background:var(--m);color:#fff;box-shadow:none}
+.story.line{grid-template-columns:minmax(0,1fr) auto auto}
+.story.line .seg{grid-column:auto}
+.story.line label{order:3}
+@media(max-width:700px){.story.line{grid-template-columns:minmax(0,1fr) auto}.story.line .seg{grid-column:1/-1}.story.line label{order:0}}
+html.fit .split{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+html.fit .howto li{font-size:16px}
+html.fit .goal{font-size:15px;padding:7px 12px}
+html.fit .part3{font-size:17px;padding:10px 14px}
+
+.rsvoff{display:none}
+html.fit .rsvoff{display:block;visibility:hidden}
+.sent{display:flex;flex-wrap:wrap;gap:8px;font:600 clamp(18px,2.2vw,24px)/1.35 var(--f-display)}
+.sent button{border:0;border-radius:12px;padding:8px 12px;background:color-mix(in srgb,var(--m) 22%,var(--panel));color:inherit;font:inherit;text-align:left;cursor:pointer;box-shadow:inset 0 -4px 0 var(--m)}
+.sent button.on{background:var(--m);color:#fff;box-shadow:none}
+.vg{display:grid;gap:6px}
+.vg div{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,2fr);gap:10px;align-items:center;font-size:16px}
+.vg b{background:var(--badbg);border-radius:8px;padding:4px 10px;text-align:center}
+.vg span.ar{opacity:.6}
+.vg i{font-style:normal;background:var(--okbg);border-radius:8px;padding:4px 10px}
+.quote{background:var(--ink);color:var(--bg);border-radius:22px;padding:22px 26px}
+.quote .q-big{font:800 clamp(26px,3.6vw,44px)/1.1 var(--f-display);letter-spacing:-.02em;margin:0}
+.quote em{font-style:normal;color:var(--lime)}
+.les{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media(max-width:800px){.les{grid-template-columns:1fr 1fr}}
+@media(max-width:480px){.les{grid-template-columns:1fr}}
+.les .card{padding:12px 14px}
+.les .n{font:700 13px var(--f-mono);opacity:.6}
+
+.fill select{width:auto;display:inline-block;max-width:100%}
+html.fit .slide::after{font-size:100px;top:0}
+.oq{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:6px 0;border-top:1px solid color-mix(in srgb,var(--ink) 10%,transparent)}
+.oq:first-of-type{border-top:0}
+.oq .t{font-weight:600;font-size:17px}
+.oq .seg{display:flex;gap:6px}
+.oq .opt{padding:4px 12px;font-size:14px;min-height:0}
+.oq{padding:4px 0}
+.oq .fbs{grid-column:1/-1;font-size:14px;line-height:1.2}
+.flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:8px;align-items:stretch}
+.flow>div{border-radius:12px;padding:8px 12px;font-size:16px;display:flex;flex-direction:column;justify-content:center;background:var(--bg)}
+.flow>div.ar{background:none;padding:0;opacity:.6;align-self:center;font-size:20px}
+.flow .bad{background:var(--badbg)}.flow .ok{background:var(--okbg)}
+@media(max-width:700px){.flow{grid-template-columns:1fr}.flow>div.ar{display:none}}
+.chat{display:grid;gap:6px}
+.chat div{max-width:88%;padding:7px 12px;border-radius:14px;font-size:15.5px;line-height:1.3}
+.chat .a{justify-self:start;background:color-mix(in srgb,var(--c-casc) 18%,var(--panel))}
+.chat .c{justify-self:end;background:color-mix(in srgb,var(--c-proto) 22%,var(--panel))}
+.chat b{font:700 11px var(--f-mono);display:block;opacity:.65;text-transform:uppercase}
+html.fit .chat div{font-size:14.5px;padding:5px 10px}
+
+.ex{margin:0;padding-left:18px;display:grid;gap:3px;font-size:16px}
+html.fit .ex{font-size:15px}
+.funnel{display:grid;gap:6px;justify-items:center}
+.funnel>div{border-radius:12px;padding:8px 14px;font-size:16px;text-align:center;color:#fff;background:var(--m)}
+.funnel>div b{display:block;font:700 12px var(--f-mono);letter-spacing:.06em;text-transform:uppercase;opacity:.85}
+html.fit .funnel>div{font-size:15px;padding:6px 12px}
+.found button{background:var(--ink);color:var(--bg);padding:14px;border:0;border-radius:12px;text-align:center;font:700 16px var(--f-body);cursor:pointer}
+.found button.on{background:var(--lime);color:var(--limeink)}
+#bTheme{min-width:44px}
+
+.cover{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:24px;align-items:center;min-height:min(62vh,520px)}
+.cover .cl{display:grid;gap:clamp(12px,2.4vh,22px)}
+.agenda ol{margin:0;padding:0;list-style:none;display:grid;gap:10px;counter-reset:ag}
+.agenda li{counter-increment:ag;display:grid;grid-template-columns:34px 1fr;gap:12px;align-items:center;font:600 clamp(16px,1.7vw,20px)/1.2 var(--f-display)}
+.agenda li::before{content:counter(ag);width:34px;height:34px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font:700 15px var(--f-mono)}
+@media(max-width:800px){.cover{grid-template-columns:1fr}}
+.cover .ctitle{font:800 clamp(54px,11vw,132px)/.9 var(--f-display);letter-spacing:-.04em;margin:0}
+.cover .ctitle span{background:var(--lime);color:var(--limeink);padding:0 .12em;border-radius:.12em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.cover h2{font:700 clamp(22px,3.2vw,38px)/1.1 var(--f-display);letter-spacing:-.02em;margin:0;max-width:20ch}
+.cover .cmeta{display:flex;flex-wrap:wrap;gap:10px 32px;align-items:flex-end}
+.cover .cmeta div{display:grid;gap:2px}
+.cover .cmeta b{font:700 clamp(20px,2.4vw,28px)/1.1 var(--f-display)}
+.cover .cdots{display:flex;flex-wrap:wrap;gap:8px}
+.cover .cdots i{font:600 14px var(--f-body);font-style:normal;padding:6px 12px;border-radius:999px;background:var(--m);color:#fff}
+html.fit .cover{min-height:0}
+@media(max-width:480px){#clk{display:none}}
+.hrow{display:flex;justify-content:space-between;align-items:flex-end;gap:12px 20px;flex-wrap:wrap}.hx{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-bottom:4px}
+
+html.fit .slide:is([data-n="04"],[data-n="05"],[data-n="07"],[data-n="11"],[data-n="16"],[data-n="17"],[data-n="18"],[data-n="19"],[data-n="21"]){gap:10px;padding-top:14px}
+html.fit .slide:is([data-n="04"],[data-n="05"],[data-n="07"],[data-n="11"],[data-n="16"],[data-n="17"],[data-n="18"],[data-n="19"],[data-n="21"]) h2,html.fit .slide:is([data-n="04"],[data-n="05"],[data-n="07"],[data-n="11"],[data-n="16"],[data-n="17"],[data-n="18"],[data-n="19"],[data-n="21"]) h2.wide{font-size:38px;margin-top:2px}
+html.fit .slide:is([data-n="04"],[data-n="05"],[data-n="07"],[data-n="11"],[data-n="16"],[data-n="17"],[data-n="18"],[data-n="19"],[data-n="21"]) .card{padding:11px 15px;gap:5px;border-radius:16px}
+html.fit .slide:is([data-n="04"],[data-n="05"],[data-n="07"],[data-n="11"],[data-n="16"],[data-n="17"],[data-n="18"],[data-n="19"],[data-n="21"]) .fb{padding:6px 12px;font-size:15px}
+html.fit .slide:is([data-n="04"],[data-n="05"],[data-n="07"],[data-n="11"],[data-n="16"],[data-n="17"],[data-n="18"],[data-n="19"],[data-n="21"]) .howto ol{gap:5px}
+html.fit .slide:is([data-n="04"],[data-n="05"],[data-n="07"],[data-n="11"],[data-n="16"],[data-n="17"],[data-n="18"],[data-n="19"],[data-n="21"]) .howto li{font-size:15px}
+html.fit .slide:is([data-n="04"],[data-n="05"],[data-n="07"],[data-n="11"],[data-n="16"],[data-n="17"],[data-n="18"],[data-n="19"],[data-n="21"]) h3{font-size:19px}
+html.fit .slide:is([data-n="04"],[data-n="05"],[data-n="07"],[data-n="11"],[data-n="16"],[data-n="17"],[data-n="18"],[data-n="19"],[data-n="21"]) textarea{min-height:46px}
+html.fit .slide:is([data-n="04"],[data-n="05"],[data-n="07"],[data-n="11"],[data-n="16"],[data-n="17"],[data-n="18"],[data-n="19"],[data-n="21"]) .dl{font-size:15px;gap:3px}
+.slide:has(.hrow)::after{opacity:.3}.hx{position:relative;z-index:2}
+
+.split2{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+html.fit .split2{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+@media(max-width:800px){.split2{grid-template-columns:1fr}}
+.cases{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+@media(max-width:480px){.cases{grid-template-columns:1fr}}
+.cases button{text-align:left;border:0;border-radius:12px;background:var(--bg);color:inherit;padding:8px 10px;font:600 15px/1.2 var(--f-body);cursor:pointer;display:flex;gap:8px;align-items:center}
+.cases button.on{background:var(--ink);color:var(--bg)}
+.cases b{font:700 12px var(--f-mono);opacity:.6}
+.exr{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ev3{display:grid;gap:8px}
+.ev3 .chk{display:flex;flex-wrap:wrap;gap:6px}
+.pre{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media(max-width:700px){.pre{grid-template-columns:1fr}}
+.pre div{background:var(--bg);border-radius:12px;padding:8px 12px;font-size:15px}
+html.fit .slide:is([data-n="20"],[data-n="22"]){gap:10px;padding-top:14px}
+html.fit .slide:is([data-n="20"],[data-n="22"]) h2,html.fit .slide:is([data-n="20"],[data-n="22"]) h2.wide{font-size:38px;margin-top:2px}
+html.fit .slide:is([data-n="20"],[data-n="22"]) .card{padding:11px 15px;gap:5px;border-radius:16px}
+html.fit .slide:is([data-n="20"],[data-n="22"]) .fb{padding:6px 12px;font-size:15px}
+html.fit .slide:is([data-n="20"],[data-n="22"]) .q-big{font-size:26px}
+html.fit .slide:is([data-n="20"],[data-n="22"]) .howto li{font-size:15px}
+
+.pick{display:grid;gap:6px}.pick .opt{text-align:left;width:100%;white-space:normal}
+.tkrow{display:flex;flex-wrap:wrap;gap:6px;font-size:19px;line-height:1.3}
+.tk{border:0;background:var(--bg);color:inherit;border-radius:8px;padding:3px 8px;font:inherit;cursor:pointer}
+.tk.ok{background:var(--okbg);box-shadow:inset 0 -3px 0 var(--ok)}
+.tk.bad{background:var(--badbg);text-decoration:line-through}
+html.fit .slide:is([data-n="16"],[data-n="18"],[data-n="19"]) .pick .opt{padding:7px 12px;font-size:15px}
+#bReset{white-space:nowrap;padding-inline:16px}.pager .cnt{white-space:nowrap}@media(max-width:600px){#bReset .lg{display:none}}
+</style>
+<link rel="stylesheet" href="/clases-fuentes/fuentes.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="top gut">
+      <span class="brand">Sistemas I</span>
+      <span class="part" id="part"></span>
+      <span class="sp"></span>
+      <button class="ghost" id="clk" title="Reloj de la clase. Toca para iniciar o pausar; doble toque para reiniciar.">00:00 / 135:00</button><button class="ghost" id="bTea" hidden style="display:none" aria-pressed="false" title="Docente: las respuestas se muestran solo cuando tú las reveles">Docente: no</button><button class="ghost" id="bNotes" hidden style="display:none" title="Notas para el docente (tecla N)">Notas</button><button class="ghost" id="bTheme" aria-label="Cambiar entre modo claro y oscuro" title="Modo claro / oscuro">Modo</button><button class="ghost" id="bIdx" aria-label="Ver índice de diapositivas">Índice</button>
+    </div>
+    <div class="prog" id="prog" aria-hidden="true"></div>
+  </header>
+  <main id="main"><div class="slide gut" id="slide"></div></main>
+  <footer class="pager gut">
+    <button class="btn alt nav" id="bPrev" aria-label="Diapositiva anterior">←</button>
+    <span class="cnt" id="cnt"></span>
+    <button class="btn alt" id="bReset" hidden title="Borra tus respuestas de esta diapositiva y empieza de nuevo">↺ Reiniciar<span class="lg"> ejercicio</span></button>
+    <span class="sp"></span>
+    <button class="btn nav" id="bNext" aria-label="Diapositiva siguiente">→</button>
+  </footer>
+</div>
+<div class="idx" id="idx" hidden><div id="idxBox"></div></div>
+<div class="idx nt" id="nt" hidden><div id="ntBox"></div></div>
+<script>
+(function(){
+/* Motor «vistas», parte 1: estado, reloj, temporizadores y piezas reutilizables (quiz, pick, vf, howto, head) y el registro de diapositivas (add). */
+const $=(s,r=document)=>r.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const st={ans:{},tm:{},s:{},rev:{},teacher:false,clock:{t:0,run:false}};
+const revBtn=()=>st.teacher?`<button class="btn alt" data-a="rev">${st.rev[cur]?'Ocultar respuestas':'Mostrar respuestas'}</button>`:'';
+function S(i){return st.s[i]||(st.s[i]={})}
+
+/* ---------- piezas ---------- */
+function timer(id,secs){const t=st.tm[id]||(st.tm[id]={left:secs,run:false,secs});
+ return `<div class="timer ${t.left===0?'end':''}" data-tid="${id}"><span class="t" aria-live="off">${fmt(t.left)}</span>
+ <button class="ghost" data-a="tt" data-id="${id}">${t.run?'Pausar':'Iniciar'}</button><button class="ghost" data-a="tr" data-id="${id}">Reiniciar</button></div>`}
+const fmt=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+function updClk(){const c=$('#clk');if(!c)return;const t=st.clock.t;c.textContent=fmt(Math.floor(t/60)>99?t:t).replace(/^(\d+):(\d+)$/,(m,a,b)=>m)+' / 135:00';c.classList.toggle('run',st.clock.run&&t<=8100);c.classList.toggle('over',t>8100)}
+function tickAll(){if(st.clock.run){st.clock.t++;updClk()}for(const id in st.tm){const t=st.tm[id];if(!t.run)continue;t.left--;
+  const el=$(`[data-tid="${id}"]`);
+  if(t.left<=0){t.left=0;t.run=false;if(el){el.classList.add('end');$('button',el).textContent='Iniciar'}}
+  if(el)$('.t',el).textContent=fmt(t.left)}}
+setInterval(tickAll,1000);
+function quiz(key,prompt,opts,ok,why){const a=st.ans[key];const done=a!==undefined;const rv=st.teacher&&st.rev[cur];const show=done&&(!st.teacher||rv);
+ return `<div class="q"><div class="p">${prompt}</div><div class="grid g4" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))">${
+ opts.map((o,i)=>{const t=typeof o==='string'?{t:o}:o;let c='opt';if(t.v)c+=' m';if(show||rv){if(i===ok)c+=' ok';else if(show&&i===a)c+=' bad'}else if(done&&i===a)c+=' sel';
+  return `<button class="${c}" ${t.v?`style="--m:var(${t.v})"`:''} data-a="ans" data-k="${key}" data-i="${i}">${t.t}</button>`}).join('')}</div>
+ <div class="fb ${show||rv?(a===ok||!done?'ok':'bad'):'ok rsvoff'}"><b>${show||rv?(a===ok?'Correcto.':done?'Casi.':'Respuesta.'):'Correcto.'}</b> ${why}</div></div>`}
+function pick(key,opts,ok,why){const a=st.ans[key],done=a!==undefined,rv=st.teacher&&st.rev[cur],show=done&&(!st.teacher||rv);
+ return `<div class="pick">${opts.map((t,k)=>{let c='opt';if(show||rv){if(k===ok)c+=' ok';else if(show&&k===a)c+=' bad'}else if(done&&k===a)c+=' sel';return `<button class="${c}" data-a="ans" data-k="${key}" data-i="${k}">${t}</button>`}).join('')}<div class="fb ${show||rv?(a===ok?'ok':'bad'):'ok rsvoff'}">${show||rv?(a===ok?'✓ Correcto. ':'✗ Casi. '):'✓ '}${why}</div></div>`}
+function vf(key,text,truth,why){const a=st.ans[key];const done=a!==undefined;const rv=st.teacher&&st.rev[cur];const show=done&&(!st.teacher||rv);
+ return `<div class="card"><div style="font-weight:600;font-size:18px">${text}</div><div class="row">
+ ${[true,false].map(v=>{let c='opt';if(show||rv){if(v===truth)c+=' ok';else if(show&&v===a)c+=' bad'}else if(done&&v===a)c+=' sel';
+  return `<button class="${c}" data-a="vf" data-k="${key}" data-v="${v}" style="min-width:90px;text-align:center">${v?'Verdadero':'Falso'}</button>`}).join('')}</div>
+ <div class="fb ${show||rv?(a===truth||!done?'ok':'bad'):'ok rsvoff'}">${show||rv?(a===truth?'Correcto. ':'Respuesta: '+(truth?'verdadero. ':'falso. ')):'Correcto. '}${why}</div></div>`}
+const howto=(steps,goal)=>`<div class="card howto"><span class="lbl">Qué hacer</span><ol>${steps.map(t=>`<li><span>${t}</span></li>`).join('')}</ol><div class="goal"><b>Listo cuando:</b> ${goal}</div></div>`;
+const head=(k,t,w,x)=>{const h=`<div><div class="kick">${k}</div><h2 ${w?'class="wide"':''}>${t}</h2></div>`;return x?`<div class="hrow">${h}<div class="hx">${x}</div></div>`:h};
+
+/* ---------- diapositivas ---------- */
+const slides=[];
+const add=(part,title,view,on)=>slides.push({part,title,view,on});
+
+/* Contenido de «Modelos de proceso y requerimientos» (Sistemas I). Se ejecuta en el navegador, dentro del motor «vistas».
+   Usa: add(parte, título, vista(i), alAccionar(a, elemento, i)), S(i) (estado de la diapositiva), st (estado de la clase),
+   head(), quiz(), pick(), vf(), howto(), timer(), esc(). Ver docs/clases/guia-autoria.md (layout vistas). */
+const M={
+ casc:{n:'Cascada',v:'--c-casc',idea:'Casa con planos',ven:'Orden y documentación.',lim:'Cambiar tarde sale muy caro; el cliente ve el sistema solo al final.',cu:'Requerimientos claros y estables (ej. sistema de nómina).'},
+ proto:{n:'Prototipo',v:'--c-proto',idea:'Maqueta de edificio',ven:'Aclara lo confuso antes de gastar presupuesto.',lim:'El cliente cree que la maqueta ya es el sistema final.',cu:'El cliente no sabe bien qué quiere (ej. app nueva).'},
+ incr:{n:'Incremental',v:'--c-incr',idea:'Tienda que abre y agrega más',ven:'El usuario recibe valor desde la primera entrega.',lim:'Exige definir bien la estructura base para que las partes encajen.',cu:'Hay que entregar algo útil pronto.'},
+ esp:{n:'Espiral',v:'--c-esp',idea:'Ensayos de cohete',ven:'Revisa los riesgos en cada vuelta antes de avanzar.',lim:'Es costoso y exige gran experiencia.',cu:'Proyectos grandes o de riesgo alto (ej. control de vuelo).'}
+};
+const ILL={
+ casc:`<svg viewBox="0 0 200 104" class="ill" aria-hidden="true">${['Req','Dis','Cons','Prue','Mant'].map((t,k)=>`<g class="pop" style="animation-delay:${k*.55}s"><rect x="${4+k*38}" y="${4+k*18}" width="36" height="20" rx="4" fill="currentColor"/><text x="${22+k*38}" y="${18+k*18}" text-anchor="middle" font-size="9" font-weight="700" fill="#fff">${t}</text></g>`).join('')}<path d="M6 100h188" stroke="currentColor" stroke-width="2" stroke-dasharray="3 5" opacity=".5"/></svg>`,
+ proto:`<svg viewBox="0 0 200 104" class="ill" aria-hidden="true"><rect x="14" y="12" width="56" height="80" rx="8" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="5 4" class="dash"/><path d="M26 34h32M26 46h22M26 58h28" stroke="currentColor" stroke-width="3" opacity=".5"/><path d="M84 38h30M106 30l8 8-8 8M114 66H84M92 58l-8 8 8 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><rect x="128" y="8" width="64" height="88" rx="8" fill="currentColor"/><rect x="138" y="20" width="44" height="30" rx="3" fill="#fff" opacity=".92"/><path d="M138 62h44M138 74h30" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".92"/></svg>`,
+ incr:`<svg viewBox="0 0 200 104" class="ill" aria-hidden="true">${[0,1,2,3].map(k=>`<rect class="pop" style="animation-delay:${k*.6}s" x="${12+k*46}" y="${74-k*18}" width="38" height="${24+k*18}" rx="4" fill="currentColor" opacity="${1-k*.15}"/>`).join('')}<path d="M6 100h188" stroke="currentColor" stroke-width="2" opacity=".5"/></svg>`,
+ esp:`<svg viewBox="0 0 200 104" class="ill" aria-hidden="true"><path class="draw" pathLength="1" d="M100 52a5 5 0 0 1 10 0a12 12 0 0 1-24 0a20 20 0 0 1 40 0a28 28 0 0 1-56 0a36 36 0 0 1 72 0a44 44 0 0 1-88 0" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><text x="4" y="12" font-size="9" font-weight="700" fill="currentColor">1 Planificar</text><text x="196" y="12" font-size="9" font-weight="700" fill="currentColor" text-anchor="end">2 Riesgos</text><text x="196" y="100" font-size="9" font-weight="700" fill="currentColor" text-anchor="end">3 Construir</text><text x="4" y="100" font-size="9" font-weight="700" fill="currentColor">4 Evaluar</text></svg>`
+};
+const SV={
+ cloud:`<svg viewBox="0 0 120 64" width="120" height="64" aria-hidden="true" style="color:var(--c-usdp)"><path d="M30 54a16 16 0 0 1-2-31 22 22 0 0 1 42-6 18 18 0 0 1 22 20 16 16 0 0 1-4 17z" fill="none" stroke="currentColor" stroke-width="3"/><g fill="currentColor"><circle cx="44" cy="38" r="4"/><circle cx="62" cy="28" r="5"/><circle cx="80" cy="40" r="4"/></g><path d="M44 38l18-10 18 12M44 38l36 2" stroke="currentColor" stroke-width="2" fill="none"/></svg>`,
+ clus:`<svg viewBox="0 0 120 64" width="120" height="64" aria-hidden="true" style="color:var(--c-usdp)"><g fill="none" stroke="currentColor" stroke-width="3"><circle cx="30" cy="32" r="22"/><circle cx="72" cy="22" r="14"/><circle cx="90" cy="46" r="12"/></g><g fill="currentColor"><circle cx="24" cy="28" r="4"/><circle cx="36" cy="38" r="4"/><circle cx="70" cy="22" r="4"/><circle cx="90" cy="46" r="4"/></g></svg>`
+};
+function mcard(k,extra='',attrs=''){const m=M[k];
+ return `<div class="card m ${extra}" ${attrs} style="--m:var(${m.v})"><div style="color:var(${m.v})">${ILL[k]}</div><h3>${m.n}</h3><div class="lbl">Idea: ${m.idea}</div>
+ <div class="dl"><div><b>Ventaja:</b> ${m.ven}</div><div><b>Límite:</b> ${m.lim}</div><div><b>Cuándo usarlo:</b> ${m.cu}</div></div></div>`}
+
+// 0
+add('Portada','Portada',(i)=>`<div class="cover"><div class="cl"><div class="kick" style="margin-bottom:6px">Unidad curricular</div>
+ <h1 class="ctitle"><span>Sistemas I</span></h1>
+ <h2>Modelos de proceso y requerimientos de software</h2>
+ <div class="cdots"><i style="--m:var(--c-casc)">Cascada</i><i style="--m:var(--c-proto)">Prototipo</i><i style="--m:var(--c-incr)">Incremental</i><i style="--m:var(--c-esp)">Espiral</i><i style="--m:var(--c-usdp)">Proceso Unificado</i><i style="--m:var(--c-agil);color:#1a1a1a">Ágil y Scrum</i></div>
+ <div class="cmeta"><div><span class="lbl">Docente</span><b>Ing. Luis Solorzano</b></div><div><span class="lbl">Duración</span><b>135 min</b></div></div></div>
+ <div class="card agenda"><div class="lbl">Hoy veremos</div><ol>${['Modelos de proceso clásicos','Proceso Unificado, Booch y Meyer','Enfoque Ágil y Scrum','Entrevistas y requerimientos','Cómo será la Evaluación 3'].map(t=>`<li>${t}</li>`).join('')}</ol></div></div>`);
+
+// 1
+add('Clásicos','Cómo se construye una app',(i)=>{
+ const s=S(i);s.v=s.v||[0,0,0,0];const tot=s.v.reduce((a,b)=>a+b,0);
+ const O=[['A','Planificar todo y luego construir.','casc'],['B','Hacer pantallas y mostrárselas al cliente.','proto'],['C','Entregar el sistema por partes.','incr'],['D','Revisar riesgos antes de cada avance.','esp']];
+ return head('Inicio','¿Cómo se construye una app funcional en 3 meses?',true)+
+ `<p class="lead">Toca la opción cada vez que alguien la elija para contar votos.</p>
+ <div class="grid g2">${O.map((o,k)=>`<button class="card m" style="--m:var(${M[o[2]].v});text-align:left" data-a="vote" data-i="${k}">
+  <div class="row"><b style="font:800 34px var(--f-display)">${o[0]}</b><span style="font-size:19px">${o[1]}</span></div>
+  <div style="height:8px;background:var(--bg);border-radius:4px;overflow:hidden"><div style="height:100%;width:${tot?s.v[k]/tot*100:0}%;background:var(${M[o[2]].v})"></div></div>
+  <div class="row" style="justify-content:space-between"><span class="lbl">${s.v[k]} voto${s.v[k]===1?'':'s'}</span>${s.show?`<span class="chip on" style="background:var(${M[o[2]].v});color:#fff;font-weight:700">${M[o[2]].n}</span>`:''}</div></button>`).join('')}</div>
+ <div class="row"><button class="btn" data-a="reveal">${s.show?'Ocultar modelos':'Ver a qué modelo corresponde cada una'}</button><button class="btn alt" data-a="vreset">Reiniciar conteo</button></div>
+ <div class="row"><span class="lbl">Mapa de la sesión</span><span class="chip">Clásicos</span><span class="chip">Modernos</span><span class="chip">Práctica</span></div>`},
+ (a,e,i)=>{const s=S(i);if(a==='vote'){s.v[+e.dataset.i]++;return 1}if(a==='reveal'){s.show=!s.show;return 1}if(a==='vreset'){s.v=[0,0,0,0];return 1}});
+
+// 2
+add('Clásicos','El ciclo de vida',(i)=>{
+ const s=S(i);const k=s.k??0;
+ const P=[['Requerimientos','Qué necesita el cliente y qué debe hacer el sistema.'],['Diseño','Cómo se va a resolver: estructura, pantallas, datos.'],['Construcción','Programar el sistema según el diseño.'],['Pruebas','Comprobar que funciona y que cumple lo pedido.'],['Mantenimiento','Corregir y mejorar el sistema después de entregarlo.']];
+ return head('Punto de partida','El modelo de proceso ordena el ciclo de vida del software.')+
+ `<div class="steps">${P.map((p,n)=>`<button class="step ${n===k?'on':''}" data-a="step" data-i="${n}"><span class="n">${n+1}</span><span style="font-weight:600">${p[0]}</span></button>`).join('')}</div>
+ <div class="card"><h3>${P[k][0]}</h3><p>${P[k][1]}</p></div>
+ <p class="note">Sin modelo se improvisa y los errores aparecen tarde. <b>No hay un modelo perfecto, solo el adecuado para cada contexto.</b></p>`},
+ (a,e,i)=>{if(a==='step'){S(i).k=+e.dataset.i;return 1}});
+
+// 3
+add('Clásicos','Cascada y prototipo',(i)=>{
+ const s=S(i);const v=s.v??70;const pick=v>=45?'casc':'proto';
+ return head('Modelos clásicos','La cascada requiere certeza; el prototipo aclara dudas.',true)+
+ `<p class="lead">Mueve el control o toca un modelo para elegirlo.</p>
+ <div class="grid g2">${mcard('casc',pick==='casc'?'hi':'dim','id="m-casc" data-a="pickm" data-k="casc" role="button" tabindex="0" style="cursor:pointer"')}${mcard('proto',pick==='proto'?'hi':'dim','id="m-proto" data-a="pickm" data-k="proto" role="button" tabindex="0" style="cursor:pointer"')}</div>
+ <div class="card"><label for="r1" class="lbl">¿Qué tan claros están los requerimientos?</label>
+ <input id="r1" type="range" min="0" max="100" value="${v}" data-a="rng" style="width:100%">
+ <div class="row" style="justify-content:space-between"><span>El cliente no sabe qué quiere</span><span>Todo está definido</span></div>
+ <div class="fb ok" id="rec">Con este nivel conviene <b>${M[pick].n}</b>.</div></div>
+ <p class="note">Cascada con prototipo = cascada + maqueta inicial.</p>`},
+ (a,e,i)=>{const s=S(i);
+  if(a==='pickm'){s.v=e.dataset.k==='casc'?80:20;return 1}
+  if(a==='rng'){s.v=+e.value;const pick=s.v>=45?'casc':'proto';
+   for(const k of ['casc','proto']){const c=document.getElementById('m-'+k);if(c){c.classList.toggle('hi',k===pick);c.classList.toggle('dim',k!==pick)}}
+   const r=document.getElementById('rec');if(r)r.innerHTML='Con este nivel conviene <b>'+M[pick].n+'</b>.';return 0}});
+
+// 4
+add('Clásicos','Incremental y espiral',(i)=>{
+ const s=S(i);const k=s.k||'incr';
+ return head('Modelos clásicos','Lo incremental da valor rápido; la espiral controla el riesgo.',true)+
+ `<div class="row"><span class="lbl">¿Qué pesa más en tu proyecto?</span>
+  <button class="chip ${k==='incr'?'on':''}" data-a="pk" data-k="incr">Entregar algo útil pronto</button>
+  <button class="chip ${k==='esp'?'on':''}" data-a="pk" data-k="esp">Controlar riesgos altos</button></div>
+ <div class="grid g2">${mcard('incr',k==='incr'?'hi':'dim')}${mcard('esp',k==='esp'?'hi':'dim')}</div>
+ <div class="card"><div class="lbl">Espiral: cuatro pasos en cada vuelta</div><div class="row">${['Planificar','Analizar riesgos','Construir','Evaluar con el cliente'].map((t,n)=>`<span class="chip" style="border-color:var(--c-esp)">${n+1}. ${t}</span>`).join('')}</div></div>`},
+ (a,e,i)=>{if(a==='pk'){S(i).k=e.dataset.k;return 1}});
+
+// 5
+add('Clásicos','Los cuatro modelos clásicos',(i)=>{
+ const s=S(i);const f=s.f;
+ return head('Resumen','Los cuatro modelos clásicos')+
+ `<p class="lead">Toca un modelo para enfocarlo.</p><div class="tw"><table><thead><tr><th>Modelo</th><th>Idea</th><th>Ventaja principal</th><th>Límite principal</th><th>Cuándo usarlo</th></tr></thead><tbody>
+ ${Object.entries(M).map(([k,m])=>`<tr class="rowm ${f&&f!==k?'dim':''}" style="--m:var(${m.v})" data-a="foc" data-k="${k}"><td>${m.n}</td><td>${m.idea}</td><td>${m.ven}</td><td>${m.lim}</td><td>${m.cu}</td></tr>`).join('')}</tbody></table></div>`},
+ (a,e,i)=>{if(a==='foc'){const s=S(i);s.f=s.f===e.dataset.k?null:e.dataset.k;return 1}});
+
+// 6
+add('Clásicos','Ejercicio: elige el modelo',(i)=>{
+ const opts=Object.values(M).map(m=>({t:m.n,v:m.v}));
+ return head('Ejercicio · en equipo','La elección del modelo depende de cinco variables.',true)+
+ `<div class="row">${timer('e6',420)}${revBtn()}<span class="note">Analiza en equipo y levanta tu tarjeta de color para cada caso.</span></div>
+ <div class="row">${['requerimientos claros','tamaño y riesgo','participación del cliente','plazo','experiencia del equipo'].map(t=>`<span class="chip">${t}</span>`).join('')}</div>
+ <div class="grid g2">
+ <div class="card">${quiz('c6a','(a) Sistema de nómina con reglas fijas.',opts,0,'Los requerimientos son claros y estables, así que conviene planificar todo antes de construir.')}</div>
+ <div class="card">${quiz('c6b','(b) App nueva con un cliente que no sabe qué quiere.',opts,1,'Una maqueta aclara las dudas antes de gastar presupuesto.')}</div>
+ <div class="card">${quiz('c6c','(c) Control de vuelo con riesgos altos.',opts,3,'Con riesgo alto se revisan los riesgos en cada vuelta antes de avanzar.')}</div>
+ <div class="card">${quiz('c6d','(d) Tienda en línea que debe empezar a vender ya y sumar funciones después.',opts,2,'Conviene entregar algo útil pronto y agregar partes en cada entrega.')}</div></div>`});
+
+// 8
+add('Modernos','Proceso Unificado',(i)=>{
+ const s=S(i);const k=s.k??0;const p=s.p??1;
+ const F=[['Inicio','Viabilidad y presupuesto','Alcance acordado con el cliente y objetivos claros del proyecto.',['Identificar los casos de uso principales (ej. «registrar préstamo»).','Estimar costo, tiempo y riesgos.','Decidir si el proyecto vale la pena.']],
+ ['Elaboración','Planos y arquitectura base','La arquitectura base queda definida y probada.',['Definir la arquitectura base: pantallas, lógica y base de datos.','Detallar la mayoría de los requerimientos.','Probar la arquitectura con un caso de uso completo.']],
+ ['Construcción','Levantar y programar el sistema','El sistema funciona con sus funciones principales.',['Programar el resto de los casos de uso, ciclo por ciclo.','Probar cada entrega.','Integrar las partes.']],
+ ['Transición','Entregar las llaves, capacitar y corregir','El producto se libera y los usuarios aprenden a usarlo.',['Probar con usuarios reales.','Capacitar y corregir errores.','Entregar la versión final.']]];
+ const R=[['Dirigido por casos de uso','Cada función se describe como algo que un usuario hace con el sistema. Ej.: «registrar un préstamo». Los casos de uso guían todo el trabajo.'],['Centrado en la arquitectura','La arquitectura es la estructura del sistema: sus partes y cómo se conectan. Ej.: tres capas, pantallas (interfaz), lógica del negocio y base de datos.'],['Iterativo e incremental','Se trabaja en ciclos cortos. Cada ciclo entrega una parte del sistema que ya funciona, y se mejora en el siguiente.']];
+ const f=F[k];
+ return head('Enfoques modernos','El Proceso Unificado construye software como se levanta un edificio.',true)+
+ `<div class="grid g2"><div class="floors">${F.map((x,n)=>`<button class="floor ${n===k?'on':''}" data-a="fl" data-i="${n}"><b>${x[0]}</b><span>${x[1]}</span></button>`).join('')}</div>
+ <div class="card"><div class="lbl">Fase ${f[0]} · hito</div><h3>${f[2]}</h3><div class="lbl">Qué se hace</div><ul class="ex">${f[3].map(t=>`<li>${t}</li>`).join('')}</ul></div></div>
+ <div class="lbl">Tres rasgos del Proceso Unificado · toca uno</div>
+ <div class="found">${R.map((r,n)=>`<button class="${n===p?'on':''}" data-a="pu" data-i="${n}">${r[0]}</button>`).join('')}</div>
+ <div class="fb ok">${R[p][1]}</div>
+ <p class="note">En todas las fases se hace un poco de todo; cambia el énfasis. Aportes: Jacobson, Booch y Rumbaugh crearon el Proceso Unificado y UML.</p>`},
+ (a,e,i)=>{if(a==='fl'){S(i).k=+e.dataset.i;return 1}if(a==='pu'){S(i).p=+e.dataset.i;return 1}});
+
+// 9
+add('Modernos','Ejercicio: fases del Proceso Unificado',(i)=>{
+ const ph=['Inicio','Elaboración','Construcción','Transición'];
+ const A=[['Definir el alcance con el cliente',0],['Construir las funciones principales',2],['Capacitar a los usuarios y liberar',3],['Establecer la arquitectura base',1]];
+ return head('Ejercicio · 3 min','¿En qué fase del Proceso Unificado va cada actividad?',true)+
+ `<div class="row">${timer('e9',180)}${revBtn()}</div><div class="grid g2">${A.map((x,n)=>`<div class="card">${quiz('a9'+n,x[0],ph,x[1],'Esa actividad es el centro de la fase '+ph[x[1]]+'.')}</div>`).join('')}</div>`});
+
+// 10
+add('Modernos','Booch y Meyer',(i)=>{
+ const s=S(i);const k=s.k??0;const C=['Especificación','Diseño','Implementación','Verificación','Generalización'];
+ return head('Dos aportes al enfoque orientado a objetos','Booch y Meyer')+
+ `<div class="grid g2"><div class="card m" style="--m:var(--c-usdp)">${SV.cloud}<h3>Booch</h3><div class="dl"><div>Método de análisis y diseño orientado a objetos.</div><div>Clases dibujadas como nubes.</div><div>Junto a Rumbaugh y Jacobson dio origen a UML.</div></div></div>
+ <div class="card m" style="--m:var(--c-usdp)">${SV.clus}<h3>Meyer</h3><div class="dl"><div>El sistema se divide en clústeres (grupos de clases).</div><div>Cada uno tiene un mini ciclo: especificación, diseño, implementación y verificación.</div><div>Paso final: generalización para reutilizar.</div></div></div></div>
+ <div class="card"><div class="lbl">Mini ciclo de un clúster · toca un paso</div><div class="row">${C.map((c,n)=>`<button class="chip ${n===k?'on':''}" data-a="cl" data-i="${n}">${n+1}. ${c}</button>`).join('')}</div>
+ <p>${['Se define qué debe hacer el grupo de clases.','Se decide cómo se organizan las clases.','Se programa el clúster.','Se comprueba que cumple lo especificado.','Se extrae lo reutilizable para otros proyectos.'][k]}</p></div>`},
+ (a,e,i)=>{if(a==='cl'){S(i).k=+e.dataset.i;return 1}});
+
+// 11
+add('Modernos','Enfoque Ágil',(i)=>{
+ const s=S(i);s.g=s.g||[0,0,0,0];
+ const P=[['Personas y su interacción','Procesos y herramientas'],['Software funcionando','Documentación extensa'],['Colaboración con el cliente','Negociación de un contrato'],['Respuesta ante el cambio','Seguir un plan']];
+ return head('Manifiesto Ágil · 2001','El enfoque Ágil valora la adaptación por encima de la rigidez.',true)+
+ `<p class="lead">Toca cada balanza para pesar qué valora más el enfoque Ágil.</p>
+ <div class="grid">${P.map((p,n)=>`<button class="bal ${s.g[n]?'go':''}" data-a="bal" data-i="${n}"><span class="l">${p[0]}</span><span class="beam ${s.g[n]?'go':''}"><i></i><u></u></span><span class="r">${p[1]}</span></button>`).join('')}</div>
+ <div class="card"><div class="lbl">Lo que dice el Manifiesto</div>${(()=>{const FR=['Individuos e interacciones sobre procesos y herramientas.','Software funcionando sobre documentación extensa.','Colaboración con el cliente sobre negociación contractual.','Respuesta ante el cambio sobre seguir un plan.'];const on=FR.filter((f,n)=>s.g[n]);return on.length?on.map(f=>`<div style="font-weight:700;font-size:18px">${f}</div>`).join(''):'<span class="note">Toca una balanza para ver la frase completa.</span>'})()}</div>
+ <p class="note">Los elementos de la derecha también tienen valor, solo pesan menos.</p>`},
+ (a,e,i)=>{if(a==='bal'){const s=S(i);s.g[+e.dataset.i]^=1;return 1}});
+
+// 12
+add('Modernos','Scrum',(i)=>{
+ const s=S(i);const k=s.k??0;
+ const F=[['Product Backlog','La lista de todo lo que el cliente quiere, ordenada por prioridad. La cuida el Product Owner.'],['Planificación del sprint','El equipo elige qué parte de la lista va a construir en este ciclo.'],['Sprint Backlog','Las tareas elegidas para el sprint.'],['Sprint','De 1 a 4 semanas de trabajo, con una reunión diaria corta para coordinarse.'],['Revisión con el cliente','Se muestra lo construido y se recibe opinión.'],['Retrospectiva','El equipo revisa cómo trabajó y qué va a mejorar. Luego vuelve a empezar.']];
+ const pos=n=>{const a=(-90+n*60)*Math.PI/180;return [110+78*Math.cos(a),110+78*Math.sin(a)]};
+ const ring=`<svg viewBox="0 0 220 220" class="ring" role="group" aria-label="Ciclo de Scrum"><circle cx="110" cy="110" r="78" fill="none" stroke="var(--line)" stroke-width="4"/><circle cx="110" cy="110" r="78" fill="none" stroke="var(--c-agil)" stroke-width="4" stroke-dasharray="6 9" class="spin"/>
+ ${F.map((f,n)=>{const [x,y]=pos(n);return `<g data-a="fw" data-i="${n}" style="cursor:pointer" tabindex="0" role="button" aria-label="${f[0]}"><circle cx="${x}" cy="${y}" r="19" fill="${n===k?'var(--c-agil)':'var(--panel)'}" stroke="${n===k?'var(--ink)':'var(--line)'}" stroke-width="3"/><text x="${x}" y="${y+5}" text-anchor="middle" font-size="15" font-weight="800" fill="${n===k?'#1B1600':'var(--ink)'}">${n+1}</text></g>`}).join('')}
+ <text x="110" y="106" text-anchor="middle" font-size="14" font-weight="800" fill="var(--ink)">Sprint</text><text x="110" y="124" text-anchor="middle" font-size="11" fill="var(--muted)">1 a 4 semanas</text>
+ <circle r="5" fill="var(--ink)"><animateMotion dur="9s" repeatCount="indefinite" path="M110 32A78 78 0 1 1 109.9 32Z"/></circle></svg>`;
+ return head('Enfoque Ágil','Scrum organiza el trabajo en roles claros y ciclos cortos.',true)+
+ `<div class="grid g3">
+ <div class="card m" style="--m:var(--c-agil)"><h3>Product Owner</h3><p>Representa al cliente, es dueño de la lista y decide qué va primero.</p></div>
+ <div class="card m" style="--m:var(--c-agil)"><h3>Scrum Master</h3><p>Ayuda al equipo y quita obstáculos. No es el jefe.</p></div>
+ <div class="card m" style="--m:var(--c-agil)"><h3>Developers</h3><p>Construyen el producto.</p></div></div>
+ <div class="grid g2" style="align-items:center"><div class="card">${ring}</div>
+ <div class="card"><div class="lbl">Paso ${k+1} de 6</div><h3>${F[k][0]}</h3><p>${F[k][1]}</p><div class="row"><button class="btn alt" data-a="fwp">← Anterior</button><button class="btn" data-a="fwn">Siguiente →</button></div></div></div>
+ <p class="note">Analogía: un equipo deportivo que juega partidos cortos, revisa qué pasó y ajusta la jugada.</p>`},
+ (a,e,i)=>{const s=S(i);if(a==='fw'){s.k=+e.dataset.i;return 1}if(a==='fwn'){s.k=((s.k??0)+1)%6;return 1}if(a==='fwp'){s.k=((s.k??0)+5)%6;return 1}});
+
+// 13
+add('Modernos','Comparación de enfoques',(i)=>{
+ const s=S(i);const f=s.f;
+ const R=[['Cascada','--c-casc','Baja, única final','Muy rígido','Muy alta','Al inicio y al final'],['USDP','--c-usdp','Moderada, en fases','Estructurado, controlado','Alta, detallada','En cada iteración'],['Ágil / Scrum','--c-agil','Muy alta, continua','Adaptable, bienvenida','La necesaria','Continua']];
+ return head('Comparación','Cada enfoque responde distinto al cambio y a la entrega.',true)+
+ `<p class="lead">Toca una fila para enfocarla.</p><div class="tw"><table><thead><tr><th>Enfoque</th><th>Frecuencia de entrega</th><th>Manejo de cambios</th><th>Volumen de documentación</th><th>Participación del cliente</th></tr></thead><tbody>
+ ${R.map(r=>`<tr class="rowm ${f&&f!==r[0]?'dim':''}" style="--m:var(${r[1]})" data-a="foc" data-k="${r[0]}"><td>${r[0]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td><td>${r[5]}</td></tr>`).join('')}</tbody></table></div>`},
+ (a,e,i)=>{if(a==='foc'){const s=S(i);s.f=s.f===e.dataset.k?null:e.dataset.k;return 1}});
+
+// 14
+add('Modernos','Verdadero o falso',(i)=>head('Ejercicio · 3 min','Verdadero o falso')+
+ `<div class="row">${timer('e14',180)}${revBtn()}</div><div class="grid g2">
+ ${vf('v1','Ágil significa no documentar.',false,'Ágil documenta lo necesario, ni más ni menos.')}
+ ${vf('v2','El Scrum Master es el jefe del equipo.',false,'Ayuda al equipo y quita obstáculos; no manda.')}
+ ${vf('v3','Un sprint tiene duración fija.',true,'Es un ciclo de tiempo fijo, de 1 a 4 semanas.')}
+ ${vf('v4','Scrum es un modelo con etapas fijas, como la cascada.',false,'Scrum trabaja en ciclos cortos que se repiten y se ajustan.')}</div>`);
+
+// 15
+add('Práctica','Preguntas abiertas y cerradas',(i)=>{
+ const s=S(i);s.o=s.o||{};
+ const T=[{k:'a',n:'Pregunta abierta',c:'--c-casc',def:'Invita a explicar con palabras propias.',st:'¿Cómo…? ¿Qué…? ¿Por qué…? Cuéntame…',ex:['¿Cómo registran hoy los pedidos?','¿Qué es lo más difícil de su trabajo?','¿Qué esperan del nuevo sistema?'],ven:'Descubres cosas que no esperabas.',cui:'Las respuestas son largas y toman tiempo.',ans:'«Los anoto en un cuaderno, pero a veces se me olvidan y los clientes me llaman a reclamar.»',gain:'Resultado: datos nuevos, con contexto.'},
+ {k:'c',n:'Pregunta cerrada',c:'--c-proto',def:'Se responde con Sí, No o un dato corto.',st:'¿Cuántos…? ¿Cuándo…? ¿Es…? ¿Tienen…?',ex:['¿Cuántos pedidos reciben por día?','¿Necesitan imprimir facturas?','¿Quién aprueba los descuentos?'],ven:'Es rápida y fácil de medir.',cui:'Solo confirma lo que ya imaginabas.',ans:'«Unos veinte.»',gain:'Resultado: un dato exacto que se puede comprobar.'}];
+ const F=[['--c-casc','1 · Abierta amplia','¿Cómo registran hoy los pedidos?','100%'],['--c-esp','2 · Abierta que profundiza','¿Qué pasa cuando se les olvida uno?','100%'],['--c-proto','3 · Cerrada que mide','¿Cuántos se les olvidan por semana?','100%']];
+ return head('Entrevistar bien','Dos tipos de pregunta',true)+
+ `<div class="grid g3">${T.map(t=>`<div class="card m" style="--m:var(${t.c})"><div class="lbl">${t.n}</div><h3>${t.def}</h3>
+ <div class="dl"><div><b>Suele empezar con:</b> ${t.st}</div><div><b>Ejemplos:</b></div></div><ul class="ex">${t.ex.map(x=>`<li>${x}</li>`).join('')}</ul>
+ <div class="dl"><div><b>Ventaja:</b> ${t.ven}</div><div><b>Cuidado:</b> ${t.cui}</div></div>
+ <div class="row"><button class="btn alt" data-a="ask" data-k="${t.k}">${s.o[t.k]?'Ocultar respuesta':'¿Qué responde el cliente?'}</button></div></div>`).join('')}
+ <div class="card"><div class="lbl">Así se combinan · ejemplo panadería</div>
+ <div class="funnel">${F.map(f=>`<div style="--m:var(${f[0]});width:${f[3]}"><b>${f[1]}</b>${f[2]}</div>`).join('')}</div>
+ <p class="note" style="margin:0"><b>Regla de oro:</b> primero abiertas para descubrir, después cerradas para confirmar y medir.</p>
+ ${T.map(t=>`<div class="fb ok ${s.o[t.k]?'':'rsvoff'}"><b>${t.k==='a'?'Abierta':'Cerrada'}:</b> ${t.ans}</div>`).join('')}</div></div>`},
+ (a,e,i)=>{if(a==='ask'){const s=S(i);s.o[e.dataset.k]=!s.o[e.dataset.k];return 1}});
+
+// 16
+add('Práctica','Práctica: abierta o cerrada',(i)=>{
+ const s=S(i);
+ const Q=[['¿Cómo se enteran hoy de que un libro fue devuelto?',0,'Hay que explicar: abierta.'],['¿Cuántos estudiantes usan la biblioteca por día?',1,'Se responde con un número: cerrada.'],['¿Qué te quita más tiempo cuando anotas en el cuaderno?',0,'Invita a contar: abierta.'],['¿Tienen internet en el local?',1,'Se responde Sí o No: cerrada.']];
+ const rv=st.teacher&&st.rev[cur];
+ const row=(n,q)=>{const key='oc'+n,a=st.ans[key],done=a!==undefined,show=done&&(!st.teacher||rv);
+  const b=['Abierta','Cerrada'].map((t,k)=>{let c='opt';if(show||rv){if(k===q[1])c+=' ok';else if(show&&k===a)c+=' bad'}else if(done&&k===a)c+=' sel';return `<button class="${c}" data-a="ans" data-k="${key}" data-i="${k}">${t}</button>`}).join('');
+  return `<div class="oq"><div class="t">${n+1}. ${q[0]}</div><div class="seg">${b}</div><div class="fbs" style="visibility:${show||rv?'visible':'hidden'}">${show?(a===q[1]?'✓ Correcto. ':'✗ Casi. '):''}${q[2]}</div></div>`};
+ return head('Práctica · 4 min','¿Abierta o cerrada?',true,timer('e16',240)+revBtn())+
+ `
+ <div class="grid g2 split"><div class="stack">${howto(['Lee cada pregunta de la derecha.','Si se responde con <b>Sí, No o un número</b>, es cerrada. Si hay que explicar, es abierta.','Toca tu respuesta.','Abajo, elige la mejor versión abierta de la pregunta.'],'aciertas las cuatro y la de abajo.')}
+ <div class="card"><div class="lbl">Ahora tú · elige la mejor pregunta abierta</div><div style="font-weight:600">Para cambiar «¿Usan cuaderno para anotar los pedidos?»</div>
+ ${pick('oc9',['«¿Cómo anotan hoy los pedidos?»','«¿Usan cuaderno o computadora?»','«¿Verdad que anotan en un cuaderno?»'],0,'La abierta pide explicar. La segunda se responde con una palabra y la tercera induce la respuesta.')}</div></div>
+ <div class="card"><div class="lbl">Clasifica cada pregunta</div>${Q.map((q,n)=>row(n,q)).join('')}</div></div>`},
+ (a,e,i)=>{const s=S(i);if(a==='rw'){s.w=e.value;return 0}if(a==='rwx'){s.x=!s.x;return 1}});
+
+// 17
+add('Práctica','Errores al preguntar',(i)=>{
+ const E=[['1','Le pones la respuesta en la boca','Pregunta inductora','¿Verdad que lo quieren fácil de usar?','El cliente solo dice «sí» para quedar bien. No aprendes nada.','¿Qué necesitan que sea fácil?'],
+ ['2','Preguntas dos cosas a la vez','Pregunta doble','¿Qué quiere y para cuándo?','El cliente contesta solo una y la otra se pierde.','Primero: ¿qué necesitas? Después: ¿para cuándo?'],
+ ['3','Hablas en idioma técnico','Pregunta con jerga','¿Necesitan una API con autenticación OAuth?','El cliente no entiende y dice «sí» por pena.','¿Quieren que otros programas se conecten al sistema de forma segura?']];
+ const C=[['q17a','«¿Necesitan reportes y cuántos usuarios habrá?»',1,'Tiene dos preguntas en una: reportes y usuarios.'],['q17b','«¿Verdad que el sistema debe ser muy rápido?»',0,'Ya trae la respuesta dentro: «verdad que…».'],['q17c','«¿Usarán una base de datos relacional con ORM?»',2,'Palabras técnicas que el cliente no maneja.']];
+ const o=['Error 1','Error 2','Error 3'];
+ return head('Entrevistar bien','Tres formas de preguntar mal',true)+
+ `<div class="grid g3">${E.map(e=>`<div class="card"><div class="lbl">Error ${e[0]}</div><h3>${e[1]}</h3><div class="fb bad"><b>Mal:</b> ${e[3]}</div><p class="note" style="margin:0">¿Por qué falla? ${e[4]}</p><div class="fb ok"><b>Bien:</b> ${e[5]}</div></div>`).join('')}</div>
+ <div class="card"><div class="row" style="justify-content:space-between"><span class="lbl">Ahora tú · ¿qué error tiene cada pregunta? Error 1, 2 o 3</span>${revBtn()}</div>
+ <div class="grid g3">${C.map(c=>quiz(c[0],c[1],o,c[2],c[3])).join('')}</div></div>`});
+
+// 16
+const CARDS=[['Panadería','Anotas los pedidos en un cuaderno y los clientes llaman para encargar tortas. A veces se olvida un pedido. Quieres saber cuánto pan hacer cada día. Lo usarían tú y un empleado.'],['Escuela','Las notas están en papel y los representantes preguntan por WhatsApp. Hay unos 300 estudiantes y 12 docentes. Quieres que cada docente cargue sus propias notas.'],['Taller mecánico','Las órdenes de servicio están en hojas sueltas. No sabes qué carro está listo. Quieres avisar al cliente cuando termine. Trabajan 5 mecánicos.']];
+// 17
+const VAGUE=['rápido','rápida','rápidos','rápidas','fácil','fáciles','amigable','amigables','moderno','moderna','bonito','bonita','seguro','segura','eficiente','flexible','intuitivo','intuitiva','simple','sencillo','potente','bueno','buena','mejor','cómodo','cómoda','ágil','robusto','completo','óptimo','cuando lo necesitemos','lo antes posible','user friendly'];
+const VRE=new RegExp('(?<![\\p{L}])('+VAGUE.sort((a,b)=>b.length-a.length).join('|')+')(?![\\p{L}])','giu');
+function detect(txt){const found=new Set();const html=esc(txt).replace(VRE,m=>{found.add(m.toLowerCase());return `<mark>${m}</mark>`}).replace(/\n/g,'<br>');return{html,found:[...found]}}
+const FV=[
+ ['El sistema debe ser rápido, fácil de usar y moderno.',['rápido','fácil','moderno'],'Cada una pide una pregunta: ¿qué tan rápido? ¿fácil para quién y en cuántos pasos? ¿qué significa moderno?'],
+ ['La aplicación debe ser segura y estar disponible cuando se necesite.',['segura','necesite'],'¿Segura contra qué? ¿Cuándo exactamente se necesita? Hay que poner un criterio.'],
+ ['El reporte debe cargar en menos de 3 segundos y mostrar las ventas del mes.',[],'Esta frase está bien: tiene un número y dice qué muestra.']];
+add('Práctica','Requerimiento claro',(i)=>{
+ const s=S(i);const f=s.f??0;const v=s.v??0;s.tp=s.tp||{};s.cl=s.cl||{};const F=FV[v];const tp=s.tp[v]||{};
+ const P=[['Quién','Como bibliotecario,','Es la persona que usa el sistema. Así sabes para quién lo construyes.','--c-casc'],['Qué y cuánto','quiero registrar una devolución en menos de 30 segundos,','Qué hace el sistema y con qué medida. Un número se puede comprobar.','--c-proto'],['Para qué','para atender la fila sin demora.','El beneficio. Sirve para decidir qué va primero.','--c-incr']];
+ const V=[['rápido','carga en menos de 3 segundos'],['fácil','se aprende en 10 minutos sin ayuda'],['moderno','tiene el mismo diseño en celular y computadora'],['seguro','pide usuario y clave para entrar']];
+ const words=F[0].split(' ');const isV=w=>F[1].includes(w.replace(/[.,;]/g,'').toLowerCase());
+ const found=words.filter((w,n)=>tp[n]&&isV(w)).length;const wrong=words.filter((w,n)=>tp[n]&&!isV(w)).length;
+ const done=F[1].length?found===F[1].length:!!s.cl[v];
+ return head('Escribir requerimientos','Un requerimiento claro se puede comprobar.',true)+
+ `<div class="card"><div class="lbl">Una frase, tres partes · toca cada parte</div>
+ <div class="sent">${P.map((p,n)=>`<button class="${n===f?'on':''}" style="--m:var(${p[3]})" data-a="pf" data-i="${n}">${p[1]}</button>`).join('')}</div>
+ <div class="fb ok"><b>${P[f][0]}:</b> ${P[f][2]}</div></div>
+ <div class="grid g2" style="align-items:stretch">
+ <div class="card"><div class="lbl">Cambia la palabra vaga por algo medible</div><div class="vg">${V.map(x=>`<div><b>${x[0]}</b><span class="ar">→</span><i>${x[1]}</i></div>`).join('')}</div></div>
+ <div class="card"><div class="row" style="justify-content:space-between"><span class="lbl">Caza palabras vagas · toca las vagas</span><span class="row">${FV.map((_,n)=>`<button class="chip ${n===v?'on':''}" data-a="vk" data-i="${n}" aria-label="Frase ${n+1}">${n+1}</button>`).join('')}</span></div>
+ <div class="tkrow">${words.map((w,n)=>`<button class="tk ${tp[n]?(isV(w)?'ok':'bad'):''}" data-a="vt" data-i="${n}">${w}</button>`).join('')}</div>
+ ${F[1].length?'':`<div><button class="btn alt" data-a="vc">${s.cl[v]?'✓ Sin palabras vagas':'No tiene palabras vagas'}</button></div>`}
+ <div class="fb ${done?'ok':(wrong?'bad':'ok')}">${done?'✓ '+F[2]:(F[1].length?`Encontraste ${found} de ${F[1].length}.${wrong?' Esa palabra sí se puede medir.':' Toca las palabras que no se pueden medir.'}`:'¿Tiene palabras vagas? Toca el botón si crees que no.')}</div></div></div>`},
+ (a,e,i)=>{const s=S(i);if(a==='pf'){s.f=+e.dataset.i;return 1}if(a==='vk'){s.v=+e.dataset.i;return 1}
+  if(a==='vt'){const v=s.v??0;s.tp=s.tp||{};const t=s.tp[v]=s.tp[v]||{};const n=+e.dataset.i;t[n]=!t[n];return 1}
+  if(a==='vc'){s.cl=s.cl||{};const v=s.v??0;s.cl[v]=!s.cl[v];return 1}});
+
+// 19
+add('Práctica','Ejercicio: frases vagas',(i)=>{
+ const s=S(i);s.h=s.h||{};const k=s.k??0;
+ const P=[['Quiero que sea fácil de usar.','¿Quién lo usa? ¿Qué debe poder hacer sin ayuda? ¿En cuántos pasos o minutos?',['«Que tenga un diseño bonito.»','«Un bibliotecario nuevo registra un préstamo en máximo 3 pasos, sin capacitación.»','«Que se vea muy sencillo.»'],1,'Tiene quién, qué y un número: se puede comprobar.'],
+ ['Quiero saber qué libros están prestados.','¿Quién necesita saberlo? ¿Qué datos debe ver? ¿Para qué?',['«El sistema debe mostrar información de los libros.»','«Como bibliotecario, quiero ver la lista de libros prestados con el nombre del lector y la fecha de entrega, para saber quién tiene cada libro.»','«El sistema debe tener un buen control de libros.»'],1,'Dice quién, qué datos y para qué.'],
+ ['Tiene que ser rápido al devolver un libro.','¿Qué tan rápido? ¿Cuánto tiempo máximo?',['«Registrar una devolución toma menos de 30 segundos.»','«Debe ser lo más rápido posible.»','«Debe ser veloz al devolver.»'],0,'Tiene un tiempo máximo. «Lo más rápido posible» no se puede comprobar.'],
+ ['Tiene que funcionar cuando lo necesitemos.','¿Cuándo exactamente? ¿Cuánta caída se acepta?',['«Debe funcionar la mayor parte del tiempo.»','«Debe funcionar casi siempre.»','«Disponible de lunes a sábado, de 7:00 a 19:00, con máximo 1 hora de caída al mes.»'],2,'Dice cuándo y cuánta caída se acepta.']];
+ const p=P[k];
+ return head('Ejercicio · 5 min','De frase vaga a requerimiento medible',true,timer('e18b',300))+
+ `<div class="card"><div class="lbl">Ejemplo resuelto · así se hace</div><div class="flow"><div class="bad"><b>1. El cliente dice</b>«Quiero que sea rápido.»</div><div class="ar">→</div><div><b>2. Tú preguntas</b>«¿Qué es rápido? ¿Cuánto tiempo?»</div><div class="ar">→</div><div class="ok"><b>3. Lo escribes con un número</b>«La pantalla de inicio carga en menos de 3 segundos.»</div></div></div>
+ <div class="card"><div class="row" style="justify-content:space-between"><span class="lbl">Ahora tú · frase ${k+1} de 4</span><span class="row">${P.map((_,n)=>`<button class="chip ${n===k?'on':''}" data-a="fk" data-i="${n}" aria-label="Frase ${n+1}">${n+1}</button>`).join('')}<button class="btn" data-a="fn" ${k===3?'disabled':''}>Siguiente →</button></span></div>
+ <div class="grid g2 split"><div class="stack"><div class="q-big" style="font-size:clamp(22px,2.6vw,30px);line-height:1.15">«${p[0]}»</div>
+ <div class="lbl">Elige la versión que se puede comprobar</div>
+ <div><button class="btn alt" data-a="hint">${s.h[k]?'Ocultar pista':'Necesito una pista'}</button></div>
+ <div class="fb ok ${s.h[k]?'':'rsvoff'}"><b>Pista:</b> ${p[1]}</div></div>
+ ${pick('fv'+k,p[2],p[3],p[4])}</div></div>`},
+ (a,e,i)=>{const s=S(i);if(a==='hint'){const k=s.k??0;s.h[k]=!s.h[k];return 1}
+  if(a==='fk'){s.k=+e.dataset.i;return 1}if(a==='fn'){s.k=Math.min(3,(s.k??0)+1);return 1}});
+
+const TREE={
+ n0:['¿Los requerimientos están claros y estables?','n1','n4'],
+ n1:['¿El riesgo es alto o el proyecto es muy grande?','r_esp','n2'],
+ n2:['¿Hay que entregar algo útil pronto?','r_incr','r_casc'],
+ n4:['¿El cliente puede participar siempre y el equipo trabaja en ciclos cortos?','r_scrum','r_proto']};
+const RES={r_casc:['casc','Cascada','Planifica todo y luego construye. Los requerimientos estables hacen que el orden y la documentación valgan la pena.'],
+ r_incr:['incr','Incremental','Entrega el sistema por partes, empezando por lo que ya da valor.'],
+ r_esp:['esp','Espiral','Revisa los riesgos en cada vuelta antes de avanzar. Si el equipo es grande, mira también el Proceso Unificado.'],
+ r_proto:['proto','Prototipo','Muestra una maqueta para aclarar lo que el cliente aún no sabe decir, antes de gastar presupuesto.'],
+ r_scrum:['agil','Ágil / Scrum','Trabaja en sprints cortos con el cliente cerca, y ajusta en cada revisión.']};
+const CASOS=[
+ ['Sistema de nómina de la universidad','Las reglas de pago están escritas en la ley y casi no cambian. No hay apuro: se entrega cuando esté listo.',[1,0,0],'Los requerimientos son estables y no hay urgencia: conviene planificar todo y documentarlo.'],
+ ['App para una panadería','El dueño quiere «algo para los pedidos», pero no sabe cómo debe verse ni qué debe hacer.',[0,0],'Los requerimientos no están claros: una maqueta ayuda al dueño a descubrir lo que quiere.'],
+ ['Tienda en línea de ropa','Se sabe qué se necesita, pero hay que empezar a vender ya y sumar funciones después.',[1,0,1],'Hay que entregar valor pronto: primero el catálogo y el pago, luego lo demás.'],
+ ['Control de vuelo de un dron','Un fallo puede causar un accidente. Hay tecnología nueva y muchos riesgos por revisar.',[1,1],'El riesgo es alto: en cada vuelta se revisan los riesgos antes de avanzar.'],
+ ['Startup con el cliente en la oficina','El cliente cambia sus ideas cada semana y puede revisar avances todos los días.',[0,1],'El cliente está cerca y los cambios son constantes: sprints cortos con revisión.'],
+ ['Sistema de un banco con miles de usuarios','Proyecto muy grande, con equipos grandes y mucho riesgo. Los requerimientos principales están definidos.',[1,1],'Es grande y riesgoso: Espiral, o el Proceso Unificado si el equipo es numeroso.'],
+ ['Inscripciones de una escuela','Se sabe cómo inscribir. Las clases empiezan en un mes y algo debe funcionar para entonces.',[1,0,1],'Hay una fecha límite: se entrega primero la inscripción básica y después los reportes.'],
+ ['Rediseño de la web del colegio','El director dice «que se vea moderna», pero no puede explicar cómo.',[0,0],'No sabe decir qué quiere: se le muestran maquetas para que reaccione.'],
+ ['App para un equipo de 5 personas','El cliente puede reunirse cada dos semanas y el equipo prefiere ciclos cortos.',[0,1],'Ciclos cortos con el cliente cerca: Scrum, con sprints de dos semanas.'],
+ ['Control de una máquina industrial','Hay normas fijas, se documenta todo y no se acepta ningún cambio a mitad de camino.',[1,0,0],'Todo está definido y no cambia: planificar y construir en orden.']];
+add('Práctica','¿Qué modelo elijo?',(i)=>{
+ const s=S(i);s.n=s.n||'n0';s.h=s.h||[];
+ const res=RES[s.n];const cs=s.c!=null?CASOS[s.c]:null;
+ const crumbs=s.h.map(h=>`<span class="chip">${h[0]} → <b>${h[1]?'Sí':'No'}</b></span>`).join('');
+ let body;
+ if(res){const col=res[0]==='agil'?'--c-agil':M[res[0]].v;
+  body=`<div class="card res ${res[0]==='agil'?'y':''}" style="--m:var(${col})"><div class="lbl">Te conviene</div><div class="q-big">${res[1]}</div><p style="font-size:17px;margin:0">${cs?cs[3]:res[2]}</p><div class="row"><button class="btn" style="background:#fff;color:#0B0B10" data-a="dreset">Probar otro caso</button></div></div>`}
+ else{const q=TREE[s.n];body=`<div class="card"><div class="lbl">Pregunta ${s.h.length+1}</div><div class="q-big">${q[0]}</div><div class="big"><button data-a="dq" data-v="1">Sí</button><button data-a="dq" data-v="0">No</button></div></div>`}
+ return head('Resumen de la clase','¿Qué modelo elijo?',true)+
+ `<div class="grid g2 split2"><div class="stack">
+ <div class="card"><div class="lbl">${cs?'Caso '+(s.c+1):'Tu proyecto'}</div>${cs?`<h3>${cs[0]}</h3><p style="margin:0">${cs[1]}</p>`:'<p style="margin:0">Elige un caso de la derecha, o piensa en tu propio proyecto y responde Sí o No. Antes de tocar un caso, pide al grupo que adivine el modelo.</p>'}</div>
+ ${s.h.length?`<div class="row">${crumbs}</div>`:''}${body}</div>
+ <div class="card"><div class="lbl">Casos para probar con el grupo</div><div class="cases">${CASOS.map((c,n)=>`<button class="${s.c===n?'on':''}" data-a="dcase" data-i="${n}"><b>${n+1}</b>${c[0]}</button>`).join('')}</div>
+ <p class="note" style="margin:0">Es una guía, no una regla. El Proceso Unificado se considera cuando el proyecto y el equipo son grandes.</p></div></div>`},
+ (a,e,i)=>{const s=S(i);if(a==='dq'){const q=TREE[s.n];const yes=e.dataset.v==='1';s.h.push([q[0].replace(/^¿|\?$/g,''),yes]);s.n=yes?q[1]:q[2];return 1}
+  if(a==='dreset'){s.n='n0';s.h=[];s.c=null;return 1}
+  if(a==='dcase'){const k=+e.dataset.i;s.c=k;s.n='n0';s.h=[];for(const v of CASOS[k][2]){const q=TREE[s.n];s.h.push([q[0].replace(/^¿|\?$/g,''),!!v]);s.n=v?q[1]:q[2]}return 1}});
+
+const EJ=[
+ ['Sistema de nómina','cascada','claros y estables','participa poco','bajo','Las reglas no cambian y no hay apuro, así que conviene planificar todo y documentar.'],
+ ['App para una panadería','prototipo','poco claros','participa en cada ciclo','medio','El dueño no sabe qué quiere. Una maqueta le permite verlo y corregirlo antes de programar.'],
+ ['Tienda en línea','incremental','claros y estables','participa en cada ciclo','bajo','Hay que vender pronto. Se entrega primero lo básico y después se agregan funciones.'],
+ ['Control de un dron','espiral','claros y estables','participa poco','alto','Un fallo es muy costoso. En cada vuelta se revisan los riesgos antes de seguir.'],
+ ['Startup con cambios semanales','Scrum','cambiantes','participa en cada ciclo','medio','El cliente está cerca y cambia de idea. Los sprints cortos permiten ajustar cada semana.'],
+ ['Sistema de un banco','USDP','claros y estables','participa poco','alto','Es un proyecto grande con muchos roles. Se organiza por fases y se construye una arquitectura sólida.']];
+add('Práctica','Justifica tus decisiones',(i)=>{
+ const s=S(i);const sel=(k,o)=>`<select id="j${k}" data-a="jf" data-k="${k}" aria-label="${({m:'Modelo elegido',r:'Cómo son los requerimientos',c:'Participación del cliente',k:'Nivel de riesgo'})[k]}"><option value="">elige</option>${o.map(x=>`<option ${s[k]===x?'selected':''}>${x}</option>`).join('')}</select>`;
+ const ok=s.m&&s.r&&s.c&&s.k;const ej=s.e!=null?EJ[s.e]:null;
+ return head('Cierre de la práctica','Justifica tus decisiones con base en el contexto y el riesgo.',true)+
+ `<div class="grid g2 split"><div class="stack">${howto(['Elige un proyecto o carga un ejemplo.','Completa la frase con los menús.','Léela en voz alta a tu pareja.','Tu pareja responde: «¿Estoy de acuerdo? ¿Por qué?»'],'tu pareja entiende tu razón sin que expliques más.')}
+ <div class="card"><div class="lbl">Guía rápida</div><div class="dl"><div>Requerimientos claros y estables → <b>Cascada</b></div><div>Requerimientos poco claros → <b>Prototipo</b></div><div>Entregar algo útil pronto → <b>Incremental</b></div><div>Riesgo alto → <b>Espiral</b></div><div>Proyecto grande → <b>USDP</b></div><div>Cliente cerca y ciclos cortos → <b>Scrum</b></div></div></div></div>
+ <div class="stack"><div class="card"><div class="lbl">Cargar un ejemplo</div><div class="exr">${EJ.map((x,n)=>`<button class="chip ${s.e===n?'on':''}" data-a="jex" data-i="${n}">${x[0]}</button>`).join('')}<button class="chip" data-a="jclr">Limpiar</button></div></div>
+ <div class="card"><p class="fill" style="margin:0">Elegimos el modelo ${sel('m',['cascada','prototipo','incremental','espiral','USDP','Scrum'])} porque los requerimientos son ${sel('r',['claros y estables','poco claros','cambiantes'])} y el cliente ${sel('c',['participa poco','participa en cada ciclo'])}. El riesgo es ${sel('k',['bajo','medio','alto'])}.</p></div>
+ <div class="fb ok ${ok?'':'rsvoff'}"><b>${ej?ej[0]+': ':'Tu decisión: '}</b>${ej?ej[5]:'defiéndela en voz alta.'}</div></div></div>`},
+ (a,e,i)=>{const s=S(i);if(a==='jf'){s[e.dataset.k]=e.value;s.e=null;return 1}if(a==='jex'){const x=EJ[+e.dataset.i];s.e=+e.dataset.i;s.m=x[1];s.r=x[2];s.c=x[3];s.k=x[4];return 1}if(a==='jclr'){s.e=null;s.m=s.r=s.c=s.k='';return 1}});
+
+// 22
+add('Práctica','Así será la Evaluación 3',(i)=>{
+ const s=S(i);const good=!!s.g;
+ return head('25 de noviembre · en parejas · 60 minutos','Así será la Evaluación 3',true)+
+ `<div class="grid g2"><div class="card"><span class="lbl">Parte 1</span><h3>Entrevista simulada</h3>
+ <div class="lbl">Qué haces</div><div class="dl"><div>1. Una pareja hace de analista y cliente.</div><div>2. El analista pregunta: primero abiertas, luego cerradas.</div><div>3. Resume en voz alta lo que entendió.</div><div>4. Recomienda un modelo de proceso y explica por qué.</div></div>
+ <div class="lbl">Qué se revisa</div><div class="chk">${['Abiertas primero','Sin errores de pregunta','Resumen claro','Modelo con razón'].map(t=>`<span class="tag">✓ ${t}</span>`).join('')}</div></div>
+ <div class="card"><span class="lbl">Parte 2</span><h3>Seis requerimientos</h3>
+ <div class="lbl">Qué haces</div><div class="dl"><div>1. Escribes seis requerimientos del sistema.</div><div>2. Usas la fórmula <b>Como… quiero… para…</b></div><div>3. Cada uno dice una sola cosa y se puede medir.</div></div>
+ <div class="lbl">Qué se revisa</div><div class="chk">${['Una sola cosa','Se puede comprobar','Sin palabras vagas','Indica quién lo usa'].map(t=>`<span class="tag">✓ ${t}</span>`).join('')}</div></div></div>
+ <div class="card"><div class="row"><span class="lbl">Ejemplo de un requerimiento</span><button class="chip ${good?'':'on'}" data-a="evm">Mal escrito</button><button class="chip ${good?'on':''}" data-a="evb">Bien escrito</button></div>
+ <div class="fb ${good?'ok':'bad'}" style="font-size:18px">${good?'Como bibliotecario, quiero registrar una devolución en menos de 30 segundos, para atender la fila sin demora.':'El sistema debe ser rápido y fácil de usar.'}</div></div>
+ <div class="pre"><div><b>Prepárate 1.</b> Practica la entrevista con un compañero.</div><div><b>Prepárate 2.</b> Escribe seis requerimientos con la fórmula.</div><div><b>Prepárate 3.</b> Revísalos con el detector de palabras vagas.</div></div>`},
+ (a,e,i)=>{if(a==='evm'){S(i).g=false;return 1}if(a==='evb'){S(i).g=true;return 1}});
+
+// 23
+add('Práctica','Lo que sigue',(i)=>{
+ const s=S(i);
+ const L=[['1','No hay modelo perfecto.','Elige el que encaja con tu proyecto.'],['2','Pregunta bien.','Primero abiertas, después cerradas.'],['3','Si no se mide, no se entrega.','Cambia «rápido» por un número.'],['4','Entrega pronto.','Un cliente que ve avances no se pierde.']];
+ return head('Cierre','Lo que te llevas')+
+ `<div class="quote"><p class="q-big">El software no se rompe por falta de código. Se rompe por una <em>pregunta que nadie hizo</em>.</p></div>
+ <div class="les">${L.map(l=>`<div class="card"><div class="n">${l[0]}</div><h3>${l[1]}</h3><p class="note" style="margin:0">${l[2]}</p></div>`).join('')}</div>
+ <div class="grid g2"><div class="card"><div class="lbl">18 de noviembre</div><h3>Feriado</h3><p style="margin:0">No hay clase.</p></div>
+ <div class="card"><div class="lbl">25 de noviembre</div><h3>Evaluación 3</h3><p style="margin:0">En parejas.</p></div></div>`},
+ ()=>{});
+
+const TONE={'Cascada y prototipo':'--c-casc','Incremental y espiral':'--c-incr','Proceso Unificado':'--c-usdp','Ejercicio: fases del Proceso Unificado':'--c-usdp','Booch y Meyer':'--c-usdp','Enfoque Ágil':'--c-agil','Scrum':'--c-agil','Verdadero o falso':'--c-agil'};
+const NOTES={
+'Cómo se construye una app':'Abre sin teoría. Pide que cada estudiante elija una esquina del salón (A, B, C o D) y cuenta votos tocando cada opción. No hay respuesta correcta. Luego revela que cada opción es un modelo y presenta el mapa de la clase: Clásicos, Modernos y Práctica.',
+'El ciclo de vida':'Recorre los cinco pasos tocándolos. Idea central: sin modelo se improvisa y los errores aparecen tarde. Cierra con la frase: no hay un modelo perfecto, solo el adecuado para cada contexto.',
+'Cascada y prototipo':'Usa la analogía: casa con planos contra maqueta de edificio. Mueve el control para mostrar que la elección depende de qué tan claros están los requerimientos. Aclara que cascada con prototipo es cascada más una maqueta inicial.',
+'Incremental y espiral':'Incremental: la tienda que abre y agrega más. Espiral: ensayos de cohete, cada vuelta revisa riesgos. Pregunta al salón qué pesa más en su proyecto.',
+'Los cuatro modelos clásicos':'Es el resumen. Toca cada fila para enfocarla y pide que digan una ventaja y un límite de memoria.',
+'Ejercicio: elige el modelo':'Siete minutos en equipo. Cada equipo levanta la tarjeta de color del modelo. Con Modo docente activo, deja que discutan y revela las respuestas al final. El caso (d) es el incremental.',
+'Proceso Unificado':'Tres rasgos: dirigido por casos de uso, centrado en la arquitectura, iterativo e incremental. Cuatro fases, cada una con su hito. Idea clave: en cada fase se hace de todo, pero cambia el énfasis. Aportes de Jacobson, Booch y Rumbaugh (UML).',
+'Ejercicio: fases del Proceso Unificado':'Tres minutos. Que ubiquen cada actividad en su fase y justifiquen en voz alta.',
+'Booch y Meyer':'Diapositiva corta. Booch: método orientado a objetos, clases como nubes, origen de UML junto a Rumbaugh y Jacobson. Meyer: clústeres con mini ciclo y generalización para reutilizar.',
+'Enfoque Ágil':'Toca cada balanza para pesar. Aclara que lo de la derecha también tiene valor, solo pesa menos. Lee la frase completa del manifiesto.',
+'Scrum':'Primero los tres roles. Luego recorre el ciclo con el anillo o los botones. El Scrum Master no es el jefe. El sprint dura de 1 a 4 semanas. Analogía: un equipo deportivo que juega partidos cortos.',
+'Comparación de enfoques':'Compara cascada, Proceso Unificado y Ágil/Scrum por entrega, cambios, documentación y participación del cliente.',
+'Verdadero o falso':'Tres minutos. Desmonta mitos: ágil no es no documentar; el Scrum Master no manda; el sprint tiene duración fija; Scrum no es una cascada.',
+'Preguntas abiertas y cerradas':'Explica con el ejemplo de la panadería. Abierta: el cliente explica y aparecen datos nuevos. Cerrada: da un dato exacto. Toca el botón de cada tarjeta para mostrar qué responde el cliente. Regla de oro: primero abiertas para descubrir, después cerradas para confirmar y medir.',
+'Práctica: abierta o cerrada':'Cuatro minutos. Truco: si se puede responder con Sí, No o un número, es cerrada. Al final, cada estudiante elige la mejor pregunta abierta entre tres opciones.',
+'Errores al preguntar':'Muestra los tres errores con su versión mala y su versión mejor. Inductora: mete la respuesta en la pregunta. Doble: dos preguntas en una. Con jerga: palabras que el cliente no entiende. Luego los dos casos para detectar el error.',
+'Requerimiento claro':'Toca cada parte de la frase: quién, qué y cuánto, para qué. Luego la tabla de palabras vagas y el juego de cazarlas: tres frases, la última no tiene ninguna. Pregunta siempre: ¿cuánto? ¿cómo se comprueba?',
+'_x':'Toca cada parte de la fórmula: quién, qué y cuánto, para qué. Luego la lista de verificación. Escribe una frase con palabras vagas en el detector y pregunta siempre: ¿cuánto? ¿cómo se comprueba?',
+'Ejercicio: frases vagas':'Cinco minutos. Lee primero el ejemplo resuelto en voz alta: frase, pregunta, número. Luego cada estudiante elige, entre tres opciones, la versión que se puede comprobar en cada una de las cuatro frases. La pista y la explicación están disponibles.',
+'¿Qué modelo elijo?':'Diez casos para probar. Antes de tocar cada uno, pide al grupo que adivine el modelo y que explique por qué. Al tocar el caso, el árbol responde solo y muestra la razón. Hay dos casos por modelo.',
+'_oldq':'Resumen de toda la clase. Pide un proyecto real a un estudiante y recorre las preguntas con él. Es una guía, no una regla.',
+'Justifica tus decisiones':'Cierra la práctica: cada pareja completa la frase y la defiende en voz alta.',
+'Así será la Evaluación 3':'Avance de la evaluación del 25/11: en parejas, 60 minutos, entrevista simulada y seis requerimientos. Muestra el ejemplo mal escrito y bien escrito.',
+'Lo que sigue':'Lee la frase del cierre en voz alta y haz una pausa. Repasa las cuatro enseñanzas. 18/11 feriado, 25/11 Evaluación 3 en parejas.'
+};
+
+/* Motor «vistas», parte 2: pintado de la diapositiva, escala, navegación, eventos, notas del docente, tema, índice y teclado. */
+let cur=0;const main=$('#main'),slideEl=$('#slide');
+const EXS=new Set(['Cómo se construye una app','Cascada y prototipo','Ejercicio: elige el modelo','Proceso Unificado','Ejercicio: fases del Proceso Unificado','Verdadero o falso','Preguntas abiertas y cerradas','Práctica: abierta o cerrada','Errores al preguntar','Requerimiento claro','Ejercicio: frases vagas','¿Qué modelo elijo?','Justifica tus decisiones','Así será la Evaluación 3']);
+function dirty(){return Object.keys(S(cur)).length>0||!!st.rev[cur]}
+function resetEx(){const s=S(cur);for(const k in (s.ak||{}))delete st.ans[k];st.s[cur]={};delete st.rev[cur];
+ slideEl.querySelectorAll('[data-tid]').forEach(el=>{const x=st.tm[el.dataset.tid];if(x){x.left=x.secs;x.run=false}});render(true)}
+function render(keepScroll){
+  const sl=slides[cur];const y=main.scrollTop;
+  slideEl.innerHTML=sl.view(cur);slideEl.dataset.n=String(cur+1).padStart(2,'0');slideEl.classList.toggle('enter',!keepScroll);main.style.setProperty('--tintc',TONE[sl.title]?'var('+TONE[sl.title]+')':'transparent');
+  main.scrollTop=keepScroll?y:0;
+  $('#part').textContent=sl.part;
+  $('#cnt').textContent=(cur+1)+' / '+slides.length;
+  $('#bReset').hidden=!(EXS.has(sl.title)||dirty());$('#bPrev').disabled=cur===0;$('#bNext').disabled=cur===slides.length-1;
+  $('#prog').innerHTML=slides.map((_,n)=>`<i class="${n<=cur?'on':''}"></i>`).join('');
+  document.title=sl.title+' · Modelos de Proceso y Requerimientos';fit();
+}
+
+function fit(){const root=document.documentElement;const on=innerWidth>=900&&innerWidth/innerHeight>=1.15;root.classList.toggle('fit',on);
+  if(!on){slideEl.style.transform='';return}
+  const W=1180,aw=main.clientWidth,ah=main.clientHeight,nh=slideEl.offsetHeight||1;
+  const sc=Math.min((aw-72)/W,(ah-16)/nh,1.8);const top=Math.max(0,Math.min(36,(ah-nh*sc)/2));
+  slideEl.style.transform='translate('+((aw-W*sc)/2)+'px,'+top+'px) scale('+sc+')';window.__sc=sc}
+window.addEventListener('resize',fit);
+if(window.ResizeObserver)new ResizeObserver(fit).observe(slideEl);
+function go(n){cur=Math.max(0,Math.min(slides.length-1,n));try{history.replaceState(null,'','#s'+(cur+1))}catch(e){location.hash='s'+(cur+1)}render(false)}
+function fromHash(){const m=/^#s?(\d+)$/.exec(location.hash);cur=m?Math.max(0,Math.min(slides.length-1,+m[1]-1)):0;render(false)}
+window.addEventListener('hashchange',fromHash);
+
+function act(e){
+  const t=e.target.closest('[data-a]');if(!t)return;
+  const a=t.dataset.a;
+  if(a==='tt'){const x=st.tm[t.dataset.id];if(x.left===0)x.left=x.secs;x.run=!x.run;const el=$(`[data-tid="${t.dataset.id}"]`);$('.t',el).textContent=fmt(x.left);el.classList.remove('end');t.textContent=x.run?'Pausar':'Iniciar';return}
+  if(a==='tr'){const x=st.tm[t.dataset.id];x.left=x.secs;x.run=false;const el=$(`[data-tid="${t.dataset.id}"]`);$('.t',el).textContent=fmt(x.left);el.classList.remove('end');$('button',el).textContent='Iniciar';return}
+  if(a==='rev'){st.rev[cur]=!st.rev[cur];render(true);return}
+  if(a==='ans'){st.ans[t.dataset.k]=+t.dataset.i;(S(cur).ak=S(cur).ak||{})[t.dataset.k]=1;render(true);return}
+  if(a==='vf'){st.ans[t.dataset.k]=t.dataset.v==='true';(S(cur).ak=S(cur).ak||{})[t.dataset.k]=1;render(true);return}
+  const r=slides[cur].on&&slides[cur].on(a,t,cur);
+  if(r)render(true);
+}
+slideEl.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t)return;if(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT')return;act(e)});
+slideEl.addEventListener('input',e=>{const t=e.target;if(!t.dataset||!t.dataset.a)return;const a=t.dataset.a;
+  if(t.tagName==='TEXTAREA'){const r=slides[cur].on(a,t,cur);if(r)render(true)}});
+slideEl.addEventListener('change',e=>{const t=e.target;if(!t.dataset||!t.dataset.a)return;const a=t.dataset.a;
+  if(t.type==='checkbox'||t.tagName==='SELECT'){if(slides[cur].on(a,t,cur))render(true)}});
+slideEl.addEventListener('input',e=>{const t=e.target;if(t.dataset&&t.dataset.a==='rng'){if(slides[cur].on('rng',t,cur)){const f=document.activeElement&&document.activeElement.id;render(true);if(f){const n=document.getElementById(f);n&&n.focus()}}}});
+
+function openNotes(){const sl=slides[cur];$('#ntBox').innerHTML='<div class="row" style="justify-content:space-between"><b style="font:800 22px var(--f-display)">Notas del docente</b><button class="ghost" id="ntc">Cerrar</button></div><h3>'+(cur+1)+'. '+sl.title+'</h3><p>'+(NOTES[sl.title]||'Sin notas.')+'</p>';$('#nt').hidden=false;$('#ntc').onclick=()=>$('#nt').hidden=true}
+$('#bNotes').onclick=openNotes;
+$('#nt').addEventListener('click',e=>{if(e.target.id==='nt')$('#nt').hidden=true});
+$('#bTea').onclick=()=>{st.teacher=!st.teacher;const b=$('#bTea');b.textContent='Docente: '+(st.teacher?'sí':'no');b.classList.toggle('on',st.teacher);b.setAttribute('aria-pressed',st.teacher);render(true)};
+function curTheme(){const d=document.documentElement.dataset.theme;return d||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}
+function paintTheme(){const t=curTheme();$('#bTheme').textContent=t==='dark'?'☀ Claro':'☾ Oscuro'}
+$('#bTheme').onclick=()=>{const n=curTheme()==='dark'?'light':'dark';document.documentElement.dataset.theme=n;try{localStorage.setItem('clase-tema',n)}catch(e){}paintTheme()};
+paintTheme();
+$('#bReset').onclick=resetEx;
+$('#clk').onclick=()=>{st.clock.run=!st.clock.run;updClk()};
+$('#clk').ondblclick=()=>{st.clock.t=0;st.clock.run=false;updClk()};
+$('#bPrev').onclick=()=>go(cur-1);$('#bNext').onclick=()=>go(cur+1);
+document.addEventListener('keydown',e=>{
+  const tag=(e.target.tagName||'');if(tag==='TEXTAREA'||tag==='INPUT'&&e.target.type!=='range'||tag==='SELECT')return;
+  if(!$('#nt').hidden){if(e.key==='Escape'||e.key==='n'||e.key==='N')$('#nt').hidden=true;return}
+  if(!$('#idx').hidden){if(e.key==='Escape')$('#idx').hidden=true;return}
+  if(e.key==='n'||e.key==='N'){openNotes();return}
+  if(e.key==='ArrowRight'||e.key==='PageDown'){go(cur+1)}else if(e.key==='ArrowLeft'||e.key==='PageUp'){go(cur-1)}else if(e.key==='Home'){go(0)}else if(e.key==='End'){go(slides.length-1)}});
+$('#bIdx').onclick=()=>{let last='';$('#idxBox').innerHTML='<div class="row" style="justify-content:space-between"><b style="font:800 22px var(--f-display)">Diapositivas</b><button class="ghost" id="cl">Cerrar</button></div>'+slides.map((s,n)=>{const g=s.part!==last?`<div class="g">${s.part}</div>`:'';last=s.part;return g+`<button class="it ${n===cur?'cur':''}" data-go="${n}"><span class="num">${n+1}</span><span>${s.title}</span></button>`}).join('');$('#idx').hidden=false;$('#cl').onclick=()=>$('#idx').hidden=true};
+$('#idx').addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b){$('#idx').hidden=true;go(+b.dataset.go)}else if(e.target.id==='idx')$('#idx').hidden=true});
+
+fromHash();
+})();
+</script>
+</body>
+</html>

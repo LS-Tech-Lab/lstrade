@@ -99,4 +99,4 @@ Revisada para decidir su migración (diciembre 2026):
 - **Persistencia:** no usa `localStorage` (el tema no se recuerda); el avance va en `#sN`.
 - **Teclado:** ← → AvPág RePág Inicio Fin Esc N.
 - **Accesibilidad:** el progreso es `aria-hidden`; los botones de anterior y siguiente usan `disabled`; los botones de opción cambian de aspecto al responder, y el texto de retroalimentación aparece de nuevo en cada repintado (el `aria-live` depende de lo que el script defina) ❓.
-- **Consecuencia:** no encaja en los layouts `slide` ni `presentacion` (contenido estático + ejercicios sueltos). Ver decisión 6 en `diseno-framework.md`.
+- **Consecuencia:** no encajaba en los layouts `slide` ni `presentacion`; se migró al layout `vistas` (ver decisión 6 en `diseno-framework.md`).
