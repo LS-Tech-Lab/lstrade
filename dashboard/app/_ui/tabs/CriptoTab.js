@@ -351,24 +351,30 @@ function ResetHaltButton({ onReload }) {
     }
   }
 
-  if (phase === "done") return <span role="status"> {msg}</span>;
+  if (phase === "done") return <div className="halt-reset halt-reset-ok" role="status">{msg}</div>;
   if (phase === "idle") {
-    return <button type="button" onClick={() => setPhase("confirm")} style={{ marginLeft: 8 }}>Reiniciar bot</button>;
+    return (
+      <div className="halt-reset">
+        <button type="button" className="halt-btn" onClick={() => setPhase("confirm")}>Reiniciar bot</button>
+      </div>
+    );
   }
   return (
-    <div style={{ marginTop: 8 }}>
-      <p style={{ margin: "4px 0" }}>
+    <div className="halt-reset">
+      <p className="halt-reset-text">
         {needsRebaseline
           ? "El drawdown sigue sobre el límite. Para poder operar hay que reiniciar también el pico de equity: la base pasa a ser el equity actual."
           : "¿Reiniciar el bot? Volverá a abrir operaciones en el próximo ciclo."}
       </p>
-      {msg && <p role="alert" style={{ margin: "4px 0" }}>{msg}</p>}
-      <button type="button" disabled={phase === "busy"} onClick={() => send(needsRebaseline)}>
-        {needsRebaseline ? "Reiniciar bot y pico de equity" : "Confirmar reinicio"}
-      </button>{" "}
-      <button type="button" disabled={phase === "busy"} onClick={() => { setPhase("idle"); setMsg(""); setNeedsRebaseline(false); }}>
-        Cancelar
-      </button>
+      {msg && <p className="halt-reset-error" role="alert">{msg}</p>}
+      <div className="halt-actions">
+        <button type="button" className="halt-btn" disabled={phase === "busy"} onClick={() => send(needsRebaseline)}>
+          {phase === "busy" ? "Reiniciando…" : needsRebaseline ? "Reiniciar bot y pico de equity" : "Confirmar reinicio"}
+        </button>
+        <button type="button" className="halt-btn ghost" disabled={phase === "busy"} onClick={() => { setPhase("idle"); setMsg(""); setNeedsRebaseline(false); }}>
+          Cancelar
+        </button>
+      </div>
     </div>
   );
 }

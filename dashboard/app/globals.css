@@ -360,6 +360,24 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   background:var(--bad-dim); border:1px solid rgba(255,93,108,0.35); color:var(--bad);
   border-radius:8px; padding:9px 12px; font-size:12px; font-weight:700; margin-bottom:12px; line-height:1.4;
 }
+/* NUEVO (17/12/2026): botón "Reiniciar bot" del banner de HALT. Mismo estilo que
+   el botón de login (verde del tema); el texto de confirmación va en --ink porque
+   el banner pinta todo en rojo y rojo sobre rojo no se lee. */
+.halt-reset{margin-top:10px;}
+.halt-reset-text{margin:0 0 10px; color:var(--ink); font-weight:600; font-size:12px; line-height:1.5;}
+.halt-reset-error{margin:0 0 10px; color:var(--bad); font-weight:700; font-size:12px; line-height:1.5;}
+.halt-reset-ok{color:var(--good); font-weight:700;}
+.halt-actions{display:flex; flex-wrap:wrap; gap:8px;}
+.halt-btn{
+  font-family:'JetBrains Mono', monospace; font-weight:700; font-size:12px; letter-spacing:0.06em;
+  text-transform:uppercase; padding:9px 14px; border-radius:9px; cursor:pointer; line-height:1.2;
+  border:1px solid var(--accent); background:var(--accent-dim); color:var(--accent);
+  transition:background 0.15s, color 0.15s;
+}
+.halt-btn:hover:not(:disabled){background:var(--accent); color:#06120C;}
+.halt-btn.ghost{border-color:var(--line); background:transparent; color:var(--ink);}
+.halt-btn.ghost:hover:not(:disabled){background:var(--line); color:var(--ink);}
+.halt-btn:disabled{opacity:0.55; cursor:default;}
 .indicator-header{display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;}
 .indicator-symbol{font-family:'Archivo Black', sans-serif; font-size:14px; letter-spacing:0.01em;}
 .indicator-price{font-size:19px; font-weight:700; margin-bottom:12px; font-family:'Archivo Black', sans-serif;}
