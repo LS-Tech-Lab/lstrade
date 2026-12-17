@@ -317,7 +317,63 @@ function IndicatorCarousel({ symbols, indicatorsBySymbol }) {
   );
 }
 
-export default function CriptoTab({ data }) {
+// NUEVO (16/12/2026): botón "Reiniciar bot" del banner de HALT. Llama a
+// POST /api/reset_halt (ver lib/resetHalt.mjs). Si el drawdown sigue sobre el
+// límite, el servidor lo rechaza y se ofrece reiniciar también el pico: sin
+// eso el kill switch volvería a dispararse en el primer ciclo.
+function ResetHaltButton({ onReload }) {
+  const [phase, setPhase] = useState("idle"); // idle | confirm | busy | done
+  const [msg, setMsg] = useState("");
+  const [needsRebaseline, setNeedsRebaseline] = useState(false);
+
+  async function send(rebaseline) {
+    setPhase("busy");
+    setMsg("");
+    try {
+      const res = await fetch("/api/reset_halt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rebaseline }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.ok) {
+        setPhase("done");
+        setMsg(rebaseline ? "Bot reiniciado con una nueva base de drawdown." : "Bot reiniciado.");
+        if (onReload) { onReload(); setTimeout(onReload, 6000); } // el payload se cachea ~5 s en el servidor
+        return;
+      }
+      if (json.code === "drawdown_still_over") setNeedsRebaseline(true);
+      setPhase("confirm");
+      setMsg(json.error || "No se pudo reiniciar el bot.");
+    } catch {
+      setPhase("confirm");
+      setMsg("No se pudo contactar al servidor.");
+    }
+  }
+
+  if (phase === "done") return <span role="status"> {msg}</span>;
+  if (phase === "idle") {
+    return <button type="button" onClick={() => setPhase("confirm")} style={{ marginLeft: 8 }}>Reiniciar bot</button>;
+  }
+  return (
+    <div style={{ marginTop: 8 }}>
+      <p style={{ margin: "4px 0" }}>
+        {needsRebaseline
+          ? "El drawdown sigue sobre el límite. Para poder operar hay que reiniciar también el pico de equity: la base pasa a ser el equity actual."
+          : "¿Reiniciar el bot? Volverá a abrir operaciones en el próximo ciclo."}
+      </p>
+      {msg && <p role="alert" style={{ margin: "4px 0" }}>{msg}</p>}
+      <button type="button" disabled={phase === "busy"} onClick={() => send(needsRebaseline)}>
+        {needsRebaseline ? "Reiniciar bot y pico de equity" : "Confirmar reinicio"}
+      </button>{" "}
+      <button type="button" disabled={phase === "busy"} onClick={() => { setPhase("idle"); setMsg(""); setNeedsRebaseline(false); }}>
+        Cancelar
+      </button>
+    </div>
+  );
+}
+
+export default function CriptoTab({ data, onReload }) {
   const [selectedWindow, setSelectedWindow] = useState("historico");
   const byWindow = data.crypto_by_window || [];
   const selectedWin = byWindow.find((w) => w.window === selectedWindow) || byWindow[0];
@@ -342,6 +398,7 @@ export default function CriptoTab({ data }) {
           <div className="stale-banner" role="alert">
             <Icon name="stop" /> Bot en HALT{data.halted_since ? ` desde ${formatDateTime(new Date(data.halted_since))}` : ""}
             {data.halt_reason ? ` — ${data.halt_reason}` : ""}. No opera hasta un reinicio manual.
+            <ResetHaltButton onReload={onReload} />
           </div>
         )}
         {staleSymbols.length > 0 && (

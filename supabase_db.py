@@ -68,13 +68,32 @@ class SupabaseDatabase:
         # los que alimentan las series de clima/Polymarket/MLB.
         _with_retry(lambda: self.client.table("equity_history").insert({"ts": _now_iso(), "equity": equity, "module": module}).execute())
 
+    def equity_reset_ts(self, module="crypto"):
+        """NUEVO (16/12/2026): corte de reset de equity vigente para `module`.
+
+        Antes era SOLO una constante en config.py (y otra copia en route.js
+        del dashboard): cada reset exigía editar y desplegar los dos. Ahora el
+        dashboard puede reiniciar la base del drawdown escribiendo
+        bot_state["equity_reset_ts_<module>"] (ISO-8601). Rige el más reciente
+        entre ese valor y Config.equity_reset_ts(module), así que sin la clave
+        todo se comporta exactamente igual que antes. Nunca lanza.
+        """
+        base = Config.equity_reset_ts(module)
+        try:
+            raw = self.get_state(f"equity_reset_ts_{module}", None)
+            if raw and datetime.fromisoformat(raw) > datetime.fromisoformat(base):
+                return raw
+        except Exception:
+            pass
+        return base
+
     def peak_equity(self, module="crypto"):
         # NUEVO (28/09/2026, pedido del usuario): el "máximo histórico" ya
         # no mira nada anterior a Config.EQUITY_RESET_TS. El kill switch de
         # cripto (update_equity_and_check_kill_switch) usa este peak, y tras
         # el reset a $20 el pico previo ($25.92) daba 22.85% de drawdown y
         # frenaba el bot en el primer ciclo.
-        res = _with_retry(lambda: self.client.table("equity_history").select("equity").eq("module", module).gte("ts", Config.equity_reset_ts(module)).order("equity", desc=True).limit(1).execute())
+        res = _with_retry(lambda: self.client.table("equity_history").select("equity").eq("module", module).gte("ts", self.equity_reset_ts(module)).order("equity", desc=True).limit(1).execute())
         return res.data[0]["equity"] if res.data else None
 
     def peak_equity_window(self, module="crypto", days=7.0):
@@ -94,7 +113,7 @@ class SupabaseDatabase:
         # devuelve filas, el fallback también respeta el reset (antes caía
         # a peak_equity() histórico, que sí incluía el peak previo).
         window_cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-        reset_ts = datetime.fromisoformat(Config.equity_reset_ts(module))
+        reset_ts = datetime.fromisoformat(self.equity_reset_ts(module))
         cutoff = max(window_cutoff, reset_ts).isoformat()
         res = _with_retry(lambda: self.client.table("equity_history").select("equity").eq("module", module).gte("ts", cutoff).order("equity", desc=True).limit(1).execute())
         if res.data:

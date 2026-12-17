@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { CRYPTO_BASE_RESET_TS, CRYPTO_RESET_STATE_KEY, laterTs } from "../../../lib/equityReset.mjs";
 import categorySpec from "../../../polymarket_categories.json";
 
 // FIX: sin esto, Next.js puede pre-renderizar este route handler como
@@ -734,13 +735,23 @@ const EQUITY_RESET_TS = "2026-09-27T21:21:35.472496+00:00";
 // en config.py -- actualizar ambos en cada reset.
 const EQUITY_RESET_TS_BY_MODULE = {
   polymarket: "2026-09-28T03:14:35.781081+00:00",
-  crypto: "2026-10-03T13:21:32.801784+00:00", // reset 03/10/2026 tras freno por drawdown
+  crypto: CRYPTO_BASE_RESET_TS, // reset 03/10/2026; el botón "Reiniciar bot" puede moverlo vía bot_state (ver lib/equityReset.mjs)
 };
 const resetTsFor = (module) => EQUITY_RESET_TS_BY_MODULE[module] || EQUITY_RESET_TS;
 
 async function buildPayload() {
   {
     const supabase = getClient();
+
+    // NUEVO (16/12/2026): el botón "Reiniciar bot" puede mover el corte de
+    // equity de cripto escribiendo bot_state; rige el más reciente entre este
+    // valor y la constante (igual que el bot). Si la consulta falla, se usa la
+    // constante: nunca rompe el panel.
+    let cryptoResetTs = resetTsFor("crypto");
+    try {
+      const { data: rs } = await supabase.from("bot_state").select("value").eq("key", CRYPTO_RESET_STATE_KEY).maybeSingle();
+      cryptoResetTs = laterTs(cryptoResetTs, rs && rs.value);
+    } catch { /* se queda con la constante */ }
 
     const [
       equityRes,
@@ -780,7 +791,7 @@ async function buildPayload() {
       // 28/09 ya son ~1630 -- PostgREST corta en 1000 en silencio, así que el
       // gráfico terminaba el 08/10 y nunca mostraba lo más reciente. Se
       // pagina con fetchAllRows (la RPC ya ordena por ts ascendente).
-      cached("equity_crypto", TTL_CRYPTO_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "crypto", p_since: resetTsFor("crypto") }), EQUITY_ROWS_LIMIT)),
+      cached(`equity_crypto:${cryptoResetTs}`, TTL_CRYPTO_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "crypto", p_since: cryptoResetTs }), EQUITY_ROWS_LIMIT)),
       cached("equity_weather", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "weather", p_since: EQUITY_RESET_TS }), EQUITY_ROWS_LIMIT)),
       cached("equity_polymarket", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "polymarket", p_since: resetTsFor("polymarket") }), EQUITY_ROWS_LIMIT)),
       cached("equity_mlb", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "mlb", p_since: EQUITY_RESET_TS > MLB_EQUITY_RESET_TS ? EQUITY_RESET_TS : MLB_EQUITY_RESET_TS }), EQUITY_ROWS_LIMIT)),
@@ -791,7 +802,7 @@ async function buildPayload() {
       // para decidir cuánto reducir el tamaño de las posiciones nuevas.
       supabase.from("equity_history").select("equity")
         .eq("module", "crypto")
-        .gte("ts", new Date(Math.max(Date.now() - MAX_DRAWDOWN_WINDOW_DAYS * 86400000, new Date(resetTsFor("crypto")).getTime())).toISOString())
+        .gte("ts", new Date(Math.max(Date.now() - MAX_DRAWDOWN_WINDOW_DAYS * 86400000, new Date(cryptoResetTs).getTime())).toISOString())
         .order("equity", { ascending: false }).limit(1),
       supabase.from("decisions").select("*").order("ts", { ascending: false }).limit(30),
       // FIX (15/12/2026): bot_state tiene ~7.600 claves poly_notify_* (estado de

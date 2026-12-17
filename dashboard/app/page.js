@@ -293,7 +293,7 @@ export default function Dashboard() {
       )}
       <Tabs active={tab} onChange={changeTab} />
       <div role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
-        {tab === "cripto" && <CriptoTab data={data} />}
+        {tab === "cripto" && <CriptoTab data={data} onReload={load} />}
         {tab === "polymarket" && <PolymarketTab data={data} />}
         {DASHBOARD_SHOW_WEATHER_TAB && tab === "clima" && <WeatherTab data={data} />}
         {tab === "mlb" && <MlbTab data={data} />}

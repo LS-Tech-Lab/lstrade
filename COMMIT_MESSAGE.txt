@@ -1,26 +1,28 @@
-fix(polymarket): historial de precios vía Data API v2 + alerta por Telegram si falla
+feat(dashboard): botón "Reiniciar bot" con reinicio del pico de drawdown; MAX_CORRELATED_POSITIONS=2
 
-El 10/12 el endpoint CLOB /prices-history empezó a responder 410 Gone para
-todos los tokens. fetch_price_history() lo convertía en [] sin ruido, así que
-Polymarket dejó de generar señales y de resolver las abiertas durante ~6 días
-sin que nadie lo notara (el cron seguía corriendo).
+Tras el halt de cripto del 23/11 (6 stops LONG seguidos con 4-5 posiciones
+correlacionadas abiertas), reiniciarlo exigía llamar a mano a /api/reset_halt y,
+además, editar y desplegar la fecha de reset de equity (duplicada en config.py y
+en route.js); sin eso el kill switch volvía a saltar en el primer ciclo.
 
-- polymarket_client: fetch_price_history() usa primero la Data API v2
-  (GET data-api.polymarket.com/v2/prices-history) y devuelve el mismo formato
-  [{"t","p"}], así que los consumidores no cambian. fidelity (min) se convierte
-  a bucket_seconds; interval=max usa buckets de 3h (los finos solo sirven 30
-  días). El CLOB viejo queda de respaldo y se descarta tras un 410. Pagina por
-  cursor y registra log.error si ambos fallan. Cuenta resultados útiles /
-  vacíos / fallidos en history_stats.
-- app: _check_polymarket_history_health() en /api/polymarket_cycle y
-  /api/polymarket_resolve. Si una ejecución con >=3 intentos no obtiene ningún
-  historial útil, suma a una racha en bot_state; al llegar a
-  POLY_HISTORY_ALERT_STREAK (3) avisa por Telegram, repite cada
-  POLY_HISTORY_ALERT_INTERVAL_SECONDS (24h) y avisa al recuperarse. Nunca
-  lanza ni bloquea el ciclo.
-- tests: test_polymarket_prices_history.py (9 casos, sin red).
-- .env.example: documenta las dos variables nuevas.
+- dashboard: botón "Reiniciar bot" en el banner de HALT (pestaña Cripto), con
+  confirmación. POST /api/reset_halt valida el origen (el middleware ya exige
+  sesión) y escribe en bot_state con la clave de servicio, sin exponer secretos.
+  Si el drawdown sigue sobre el límite (MAX_DRAWDOWN_KILL_PCT, 15 por defecto)
+  lo rechaza y ofrece reiniciar también el pico: inserta una fila base en
+  equity_history con el equity ACTUAL y mueve el corte. El halt se limpia al
+  final, así que si algo falla el bot sigue detenido.
+- La fecha de reset de cripto puede vivir en bot_state["equity_reset_ts_crypto"];
+  rige la más reciente entre esa clave y la constante. Python
+  (SupabaseDatabase.equity_reset_ts) y el dashboard (lib/equityReset.mjs) usan
+  la misma regla. Sin la clave todo se comporta como antes. La clave de caché
+  del gráfico de equity incluye la fecha, así el reset se ve de inmediato.
+- /api/reset_halt (Python) ahora también limpia halt_ts y halt_reminder_ts,
+  igual que RiskManager.manual_reset().
+- config: MAX_CORRELATED_POSITIONS 5 -> 2 (si existe la variable en Vercel,
+  esa tiene prioridad). .env.example actualizado.
+- tests: test_equity_reset_override.py (6, Python) y
+  dashboard/test/resetHalt.test.mjs (7, node --test, sin red).
 
-Notas: para mercados resueltos la v2 agrega al final de la serie un punto de
-liquidación (precio 0/1); polymarket_backtest pasa de buckets de 1h a 3h con
-interval=max.
+Notas: db.py (modo SQLite/VPS) no usa el override de bot_state; solo Supabase.
+Verificado con `next build` y los tests existentes.

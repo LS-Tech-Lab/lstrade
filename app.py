@@ -1914,6 +1914,11 @@ async def reset_halt(request: Request):
         db.set_state("trading_halted", "0")
         db.set_state("halt_reason", "")
         db.set_state("halt_notified", "0")
+        # FIX (16/12/2026): igualado a RiskManager.manual_reset() -- antes no
+        # limpiaba halt_ts/halt_reminder_ts y el próximo halt heredaba un
+        # "desde hace N días" y un recordatorio ya vencido.
+        db.set_state("halt_ts", "")
+        db.set_state("halt_reminder_ts", "0")
         return JSONResponse({"status": "reset"}, status_code=200)
     except Exception as e:
         return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
