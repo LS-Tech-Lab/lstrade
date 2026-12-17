@@ -123,7 +123,7 @@ Hoy las pruebas del repo son scripts de node (`npm run test:*`), y no hay Playwr
 | `modelado-bd-clase-db-browser` | Migrada (piloto) | `slide` |
 | `modelado-bd-clases-5-y-6` | Migrada | `presentacion` |
 | `ingenieria-social` | Pendiente | — |
-| `modelos-de-proceso-y-requerimientos` | Pendiente | — |
+| `modelos-de-proceso-y-requerimientos` | Revisada; decisión pendiente (punto 6) | no encaja |
 | `tia-942-centro-de-computo` | Pendiente | — |
 
 - Hecho: runtime del layout `slide` (navegación, teclado, índice, tema, anuncios, ejercicios, pestañas, demostraciones) y del layout `presentacion` (escenario escalado, reloj, temporizadores, cuatro tipos de ejercicio), temas `modelado-bd` y `modelado-bd-presentacion`, constructor y prueba.
@@ -137,3 +137,8 @@ Hoy las pruebas del repo son scripts de node (`npm run test:*`), y no hay Playwr
 3. **Progreso de la lista de verificación.** No se guarda al recargar (la plataforma solo guarda la diapositiva). Se puede agregar si se desea.
 4. **Dos paletas en la misma unidad.** `modelado-bd` (autoestudio) y `modelado-bd-presentacion` (clases 5 y 6) usan colores distintos. Se mantuvieron para no alterar el diseño. Propuesta: unificarlas en un solo tema de unidad cuando se decida la identidad visual.
 5. **Presentación 5 y 6: accesibilidad por revisar.** Se conservó el comportamiento original. Con navegador conviene revisar: el índice (`role="dialog"`) no atrapa el foco; el anuncio del cambio de diapositiva depende del contador `aria-live`; y el contraste del tema (no se midió).
+6. **`modelos-de-proceso-y-requerimientos` no encaja en los layouts actuales.** Es una aplicación con estado que repinta cada diapositiva en cada clic (ver `inventario.md`). Opciones:
+   - **A. Tercer layout `vistas`:** mover el código casi tal cual a `clases-src/runtime-vistas/` y sacar a datos solo lo estático (modelos, ilustraciones, textos). Ganancia moderada; se puede comprobar comparando el HTML de las 23 diapositivas contra la original.
+   - **B. Dejarla como está** y aplicar solo correcciones puntuales: `lang`, `<head>` ordenado, metadatos y clave de tema unificada, con prueba de estructura.
+   - **C. Seguir con otra clase** (`ingenieria-social` o `tia-942`) y volver a esta después.
+   Recomendación: **B** para esta clase. El valor del framework está en las clases que se editan seguido; migrar una clase con lógica propia exige reescribirla o envolverla sin ganar mantenimiento.
