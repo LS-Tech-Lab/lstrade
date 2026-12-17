@@ -1,0 +1,35 @@
+/* Tema de la presentación «Clases 5 y 6» (Modelado de Bases de Datos): tokens de color y área segura. */
+:root{
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+  --bg:#f5f5ef; --surface:#ffffff; --surface2:#ecece4; --ink:#16171a; --muted:#565a64; --line:#d8d8cd;
+  --accent:#c8f31d; --accent-ink:#17200a; --accent-text:#4f6b00;
+  --rel:#15803d; --rel-s:#e0f4e8;
+  --er:#1d4ed8; --er-s:#e3ebfd;
+  --norm:#c2560a; --norm-s:#fdeadb;
+  --ext:#6d28d9; --ext-s:#ece4fb;
+  --pk:#9a6700; --pk-s:#fdf0c7;
+  --fk:#0e7490; --fk-s:#d9f1f7;
+  --bad:#c81e1e; --bad-s:#fde3e3; --ok:#15803d; --ok-s:#dcf3e4;
+  --shadow:0 1px 0 rgba(0,0,0,.04),0 8px 24px rgba(20,20,10,.06);
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f1114; --surface:#181b20; --surface2:#20242b; --ink:#f1f2ee; --muted:#a3a8b3; --line:#2c313a;
+    --accent:#d4ff3a; --accent-ink:#141a05; --accent-text:#d4ff3a;
+    --rel:#4ade80; --rel-s:#12301f; --er:#7aa2ff; --er-s:#16254a; --norm:#fb923c; --norm-s:#3a2210;
+    --ext:#b79bff; --ext-s:#2a1d52; --pk:#fbbf24; --pk-s:#3a2d0a; --fk:#22d3ee; --fk-s:#0c303a;
+    --bad:#f87171; --bad-s:#3b1717; --ok:#4ade80; --ok-s:#12301f;
+    --shadow:0 1px 0 rgba(255,255,255,.03),0 8px 24px rgba(0,0,0,.35);
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0f1114; --surface:#181b20; --surface2:#20242b; --ink:#f1f2ee; --muted:#a3a8b3; --line:#2c313a;
+  --accent:#d4ff3a; --accent-ink:#141a05; --accent-text:#d4ff3a;
+  --rel:#4ade80; --rel-s:#12301f; --er:#7aa2ff; --er-s:#16254a; --norm:#fb923c; --norm-s:#3a2210;
+  --ext:#b79bff; --ext-s:#2a1d52; --pk:#fbbf24; --pk-s:#3a2d0a; --fk:#22d3ee; --fk-s:#0c303a;
+  --bad:#f87171; --bad-s:#3b1717; --ok:#4ade80; --ok-s:#12301f;
+  --shadow:0 1px 0 rgba(255,255,255,.03),0 8px 24px rgba(0,0,0,.35);
+}
