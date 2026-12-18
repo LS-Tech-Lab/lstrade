@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { CRYPTO_BASE_RESET_TS, CRYPTO_RESET_STATE_KEY, laterTs } from "../../../lib/equityReset.mjs";
+import { computeKalshiBreakdown, computeKalshiCalibration, computeKalshiStats } from "../../../lib/kalshiStats.mjs";
 import categorySpec from "../../../polymarket_categories.json";
 
 // FIX: sin esto, Next.js puede pre-renderizar este route handler como
@@ -596,6 +597,8 @@ function computeWeatherCalibration(resolvedSignals, bucketSize = 0.1) {
 // (cada 15s) traería la tabla entera. 100 es generoso para lo que realmente
 // se muestra (el carrusel no pagina más allá de eso de forma usable).
 const OPEN_ROWS_LIMIT = 100;
+// Equity de Kalshi: la fila base ($20) se inserta con la migración; cualquier fecha anterior sirve.
+const KALSHI_EQUITY_SINCE = "2026-12-01T00:00:00+00:00";
 // FIX (07/10/2026, pedido del usuario): Supabase/PostgREST devuelve como
 // máximo 1000 filas por consulta aunque se pida .limit(20000) o .limit(5000)
 // -- el tope del servidor gana en silencio. Con 3063 señales resueltas de
@@ -771,6 +774,9 @@ async function buildPayload() {
       weatherResolvedRes,
       mlbOpenRes,
       mlbResolvedRes,
+      kalshiOpenRes,
+      kalshiResolvedRes,
+      equityKalshiRes,
     ] = await Promise.all([
       // FIX (15/09/2026, pedido del usuario): antes esto traía las últimas
       // 200 filas CRUDAS (un snapshot cada ~10min, haya habido trade o no)
@@ -841,6 +847,11 @@ async function buildPayload() {
       // NUEVO: señales de MLB (ver mlb_signal_engine.py / run_mlb_cycle en app.py).
       supabase.from("mlb_signals").select("*").is("outcome", null).order("ts_signaled", { ascending: false }).limit(OPEN_ROWS_LIMIT),
       cached("mlb_resolved", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.from("mlb_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT)),
+      // NUEVO (17/12/2026, pedido del usuario): módulo Kalshi (cripto, simulado). Ver
+      // kalshi_signal_engine.py / kalshi_cycle.py y lib/kalshiStats.mjs.
+      supabase.from("kalshi_signals").select("*").is("outcome", null).order("ts_signaled", { ascending: false }).limit(OPEN_ROWS_LIMIT),
+      cached("kalshi_resolved", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.from("kalshi_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT)),
+      cached("equity_kalshi", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "kalshi", p_since: KALSHI_EQUITY_SINCE }), EQUITY_ROWS_LIMIT)),
     ]);
 
     // FIX: antes un fallo puntual en cualquiera de estas 4 (equity_history,
@@ -855,6 +866,9 @@ async function buildPayload() {
       equity_weather: equityWeatherRes,
       equity_polymarket: equityPolymarketRes,
       equity_mlb: equityMlbRes,
+      equity_kalshi: equityKalshiRes,
+      kalshi_open: kalshiOpenRes,
+      kalshi_resolved: kalshiResolvedRes,
       crypto_drawdown_peak: cryptoDrawdownPeakRes,
       decisions: decisionsRes,
       bot_state: stateRes,
@@ -888,6 +902,7 @@ async function buildPayload() {
     const resolvedSignals = polymarketResolvedRes.error ? [] : (polymarketResolvedRes.data || []);
     const weatherResolved = weatherResolvedRes.error ? [] : (weatherResolvedRes.data || []);
     const mlbResolved = mlbResolvedRes.error ? [] : (mlbResolvedRes.data || []);
+    const kalshiResolved = kalshiResolvedRes.error ? [] : (kalshiResolvedRes.data || []);
     // "Core" = sin las categorías excluidas (ver EXCLUDED_CATEGORIES) — es
     // lo que se muestra como indicador principal para que una categoría ya
     // identificada como mala no tape el desempeño real del resto.
@@ -937,6 +952,7 @@ async function buildPayload() {
       equity_weather: equityWeatherRes.error ? [] : (equityWeatherRes.data || []),
       equity_polymarket: equityPolymarketRes.error ? [] : (equityPolymarketRes.data || []),
       equity_mlb: equityMlbRes.error ? [] : (equityMlbRes.data || []),
+      equity_kalshi: equityKalshiRes.error ? [] : (equityKalshiRes.data || []),
       equity_crypto_drawdown: {
         window_days: MAX_DRAWDOWN_WINDOW_DAYS,
         threshold_pct: MAX_DRAWDOWN_PCT,
@@ -1000,6 +1016,15 @@ async function buildPayload() {
       weather_calibration: weatherResolvedRes.error ? { n: 0, buckets: [] } : computeWeatherCalibration(weatherResolved),
       // NUEVO (28/09/2026): ventanas de tiempo (ver computeByWindow).
       crypto_by_window: closedTradesRes.error ? [] : computeByWindow(closedTradesRes.data, "ts_closed", (r) => ({ stats: computeStats(r) })),
+      // NUEVO (17/12/2026): Kalshi. kalshi_stats incluye EV prometido vs. retorno
+      // realizado (ver lib/kalshiStats.mjs); kalshi_breakdown separa por tipo de
+      // mercado, lado y activo para ver dónde está el edge, si existe.
+      kalshi_open: kalshiOpenRes.error ? [] : (kalshiOpenRes.data || []),
+      kalshi_resolved: kalshiResolved.slice(0, 20),
+      kalshi_stats: kalshiResolvedRes.error ? computeKalshiStats([]) : computeKalshiStats(kalshiResolved),
+      kalshi_calibration: kalshiResolvedRes.error ? { n: 0, buckets: [] } : computeKalshiCalibration(kalshiResolved),
+      kalshi_breakdown: kalshiResolvedRes.error ? [] : computeKalshiBreakdown(kalshiResolved),
+      kalshi_by_window: kalshiResolvedRes.error ? [] : computeByWindow(kalshiResolved, "ts_resolved", (r) => ({ stats: computeKalshiStats(r), calibration: computeKalshiCalibration(r) })),
       mlb_by_window: mlbResolvedRes.error ? [] : computeByWindow(mlbResolved, "ts_resolved", (r) => ({ stats: computeMlbStats(r), calibration: computeMlbCalibration(r) })),
       weather_by_window: weatherResolvedRes.error ? [] : computeByWindow(weatherResolved, "ts_resolved", (r) => ({ stats: computeWeatherStats(r), calibration: computeWeatherCalibration(r) })),
       crypto_stats_by_confidence: closedTradesRes.error ? {} : computeStatsByConfidence(closedTradesRes.data || []),

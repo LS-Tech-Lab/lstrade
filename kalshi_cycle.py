@@ -1,0 +1,197 @@
+"""
+NUEVO (17/12/2026, pedido del usuario): ciclo y resolución del módulo Kalshi
+(cripto, SIMULADO). Las dependencias (db, client, spot, notifier, reloj) se
+inyectan para poder probar todo sin red (ver test_kalshi.py).
+
+Flujo, igual que MLB/Polymarket:
+  - run_kalshi_cycle  (cron cada ~2 min): busca mercados cercanos al vencimiento,
+    los evalúa con kalshi_signal_engine y guarda señales nuevas en kalshi_signals.
+  - run_kalshi_resolve (cron cada ~5 min): cuando Kalshi liquida un mercado, marca
+    win/loss y aplica el P&L simulado al equity del módulo "kalshi" (riesgo fijo %,
+    con la comisión incluida en el precio de entrada).
+No se envían órdenes: es papel.
+"""
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+
+from kalshi_signal_engine import (
+    asset_of, evaluate_market, parse_ts, pick_best, realized_sigma_per_min,
+)
+
+log = logging.getLogger(__name__)
+
+MODULE = "kalshi"
+SPOT_MAX_AGE_SECONDS = 180      # una vela de 1 min más vieja que esto = feed congelado
+VOID_AFTER = timedelta(hours=72)  # mercado que Kalshi nunca liquida: se anula sin P&L
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _feed_health(db, notifier, config, ok, detail=""):
+    """Alerta por Telegram si el precio spot o la API de Kalshi fallan varios ciclos
+    seguidos (mismo patrón que la alerta de historial de Polymarket). Nunca lanza."""
+    try:
+        streak = int(float(db.get_state("kalshi_feed_fail_streak", "0") or 0))
+        alert_ts = float(db.get_state("kalshi_feed_alert_ts", "0") or 0)
+        if ok:
+            if streak >= config.KALSHI_FEED_ALERT_STREAK and alert_ts and notifier is not None:
+                notifier.send_message("✅ *Kalshi*: el feed de precios volvió a funcionar.")
+            if streak:
+                db.set_state("kalshi_feed_fail_streak", "0")
+            if alert_ts:
+                db.set_state("kalshi_feed_alert_ts", "0")
+            return "healthy"
+        streak += 1
+        db.set_state("kalshi_feed_fail_streak", str(streak))
+        if streak < config.KALSHI_FEED_ALERT_STREAK or notifier is None or not getattr(notifier, "enabled", False):
+            return "failing"
+        now = time.time()
+        if alert_ts and now - alert_ts < config.KALSHI_FEED_ALERT_INTERVAL_SECONDS:
+            return "failing"
+        notifier.send_message(
+            "⚠️ *Kalshi sin datos*\n"
+            f"Los últimos {streak} ciclos no pudieron obtener precios ({detail or 'sin detalle'}). "
+            "Mientras tanto no se generan señales. Revisá los logs de Vercel de /api/kalshi\\_cycle."
+        )
+        db.set_state("kalshi_feed_alert_ts", str(now))
+        return "alerted"
+    except Exception:
+        return "error"
+
+
+def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
+    if not config.KALSHI_ENABLED:
+        return {"status": "disabled"}
+    now = now or _now()
+    open_signals = db.get_open_kalshi_signals()
+    slots = config.KALSHI_MAX_OPEN_SIGNALS - len(open_signals)
+    open_by_event = {}
+    for sig in open_signals:
+        open_by_event[sig.get("event_ticker")] = open_by_event.get(sig.get("event_ticker"), 0) + 1
+
+    market_data = {}  # asset -> (spot, sigma) | None
+    candidates, per_series, problems = [], {}, []
+    for series in config.KALSHI_SERIES:
+        asset = asset_of(series)
+        if asset is None:
+            per_series[series] = {"error": "serie no soportada"}
+            continue
+        if asset not in market_data:
+            closes = spot.get_closes_1m(asset)
+            if not closes or now.timestamp() - closes[-1][0] > SPOT_MAX_AGE_SECONDS:
+                market_data[asset] = None
+                problems.append(f"spot {asset} {'viejo' if closes else 'sin datos'}")
+            else:
+                series_closes = [c for _, c in closes]
+                sigma = realized_sigma_per_min(series_closes)
+                market_data[asset] = (series_closes[-1], sigma) if sigma else None
+                if not sigma:
+                    problems.append(f"volatilidad {asset} no calculable")
+        md = market_data[asset]
+        if md is None:
+            per_series[series] = {"error": "sin precio spot"}
+            continue
+        spot_px, sigma = md
+
+        up15 = series.endswith("15M")
+        max_min = config.KALSHI_UP15M_MAX_MINUTES if up15 else config.KALSHI_LADDER_MAX_MINUTES
+        markets = client.get_markets_closing_between(series, now.timestamp(), now.timestamp() + (max_min + 1) * 60)
+        if markets is None:
+            per_series[series] = {"error": "API de Kalshi no respondió"}
+            problems.append(f"API Kalshi {series}")
+            continue
+        fee_mult = client.get_fee_multiplier(series) if markets else 1.0
+        reasons, found = {}, 0
+        for m in markets:
+            try:
+                cand, why = evaluate_market(m, series, spot_px, sigma, now, config, fee_multiplier=fee_mult)
+            except Exception as e:  # un mercado malformado no debe tumbar el ciclo entero
+                log.warning(f"Kalshi: mercado {m.get('ticker')} descartado por error: {e}")
+                cand, why = None, "error_de_datos"
+            if cand:
+                candidates.append(cand)
+                found += 1
+            else:
+                reasons[why] = reasons.get(why, 0) + 1
+        per_series[series] = {"markets": len(markets), "candidates": found, "discarded": reasons}
+
+    # Una sola apuesta por evento (una escalera son strikes casi idénticos): el mejor
+    # candidato de cada evento, descontando los eventos que ya tienen señal abierta.
+    by_event = {}
+    for c in candidates:
+        if open_by_event.get(c["event_ticker"], 0) >= config.KALSHI_MAX_OPEN_PER_EVENT:
+            continue
+        cur = by_event.get(c["event_ticker"])
+        if cur is None or c["ev_net"] > cur["ev_net"]:
+            by_event[c["event_ticker"]] = c
+
+    new_signals = []
+    for c in sorted(by_event.values(), key=lambda x: x["ev_net"], reverse=True):
+        if slots <= 0:
+            break
+        row = {
+            "ticker": c["ticker"], "event_ticker": c["event_ticker"], "series_ticker": c["series_ticker"],
+            "asset": c["asset"], "market_kind": c["market_kind"], "title": c["title"],
+            "strike_type": c["strike_type"], "floor_strike": c["floor_strike"], "cap_strike": c["cap_strike"],
+            "direction": c["direction"], "my_prob": c["my_prob"], "model_prob_yes": c["model_prob_yes"],
+            "market_price": c["market_price"], "fee_per_contract": c["fee_per_contract"],
+            "eff_price": c["eff_price"], "ev_net": c["ev_net"], "spot": c["spot"],
+            "sigma_per_min": c["sigma_per_min"], "minutes_left": c["minutes_left"],
+            "close_time": c["close_time"], "model_version": c["model_version"],
+        }
+        saved = db.insert_kalshi_signal(row)
+        if saved:
+            new_signals.append({"ticker": c["ticker"], "side": c["direction"], "ev_net": c["ev_net"]})
+            slots -= 1
+
+    # Sano si al menos una serie obtuvo precio spot Y respuesta de Kalshi (aunque no
+    # haya mercados que operar: "sin edge" no es una falla del feed).
+    feed_ok = any("error" not in v for v in per_series.values())
+    health = _feed_health(db, notifier, config, feed_ok, "; ".join(problems))
+    return {"status": "ok", "new_signals": new_signals, "open_before": len(open_signals),
+            "series": per_series, "feed": health, "problems": problems}
+
+
+def run_kalshi_resolve(config, db, client, now=None):
+    if not config.KALSHI_ENABLED:
+        return {"status": "disabled"}
+    from risk_manager import module_drawdown_mult  # import perezoso: evita ciclos y mantiene liviano el test
+
+    now = now or _now()
+    open_signals = db.get_open_kalshi_signals()
+    resolved, still_open, errors = [], 0, 0
+    for sig in open_signals:
+        close = parse_ts(sig.get("close_time"))
+        if close is None or now < close:
+            still_open += 1
+            continue
+        market = client.get_market(sig["ticker"])
+        if market is None:           # la request falló: se reintenta en el próximo ciclo
+            errors += 1
+            still_open += 1
+            continue
+        result = (market or {}).get("result")
+        if result in ("yes", "no"):
+            bought_yes = sig.get("direction") == "YES"
+            outcome = "win" if (result == "yes") == bought_yes else "loss"
+            if not db.resolve_kalshi_signal(sig["id"], outcome, expiration_value=market.get("expiration_value")):
+                continue  # otro resolutor ya la cerró
+            try:
+                dd_mult = module_drawdown_mult(config, db, MODULE)
+                db.apply_binary_signal_pnl(
+                    MODULE, sig["my_prob"], sig["eff_price"], outcome,
+                    signal_id=sig["id"], signal_table="kalshi_signals",
+                    drawdown_mult=dd_mult, min_stake_usd=config.KALSHI_MIN_STAKE_USD,
+                )
+            except Exception as e:  # igual que _safe_apply_pnl: el resultado ya quedó guardado
+                log.error(f"Kalshi: no se pudo aplicar el P&L de la señal {sig['id']}: {e}")
+            resolved.append({"ticker": sig["ticker"], "outcome": outcome})
+        elif now - close > VOID_AFTER:
+            if db.resolve_kalshi_signal(sig["id"], "void"):
+                resolved.append({"ticker": sig["ticker"], "outcome": "void"})
+        else:
+            still_open += 1  # todavía sin liquidar (puede tardar horas)
+    return {"status": "ok", "resolved": resolved, "still_open": still_open, "request_errors": errors}

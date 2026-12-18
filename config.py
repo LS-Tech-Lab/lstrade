@@ -735,6 +735,42 @@ class Config:
     # para salir.
     POLYMARKET_MIN_ENTRY_LIQUIDITY = _float("POLYMARKET_MIN_ENTRY_LIQUIDITY", 500.0)
 
+    # ── NUEVO (17/12/2026, pedido del usuario): módulo Kalshi (cripto, SIMULADO) ──
+    # Bot "tipo Kalshi": opera en papel los mercados de cripto de Kalshi (BTC/ETH):
+    # ventanas "¿sube en 15 min?" (KXBTC15M/KXETH15M) y escaleras above/below por
+    # hora/día (KXBTCD/KXETHD). Ver kalshi_signal_engine.py y kalshi_cycle.py.
+    # Equity propio (módulo "kalshi"), arranca en $20 como el resto. NO envía órdenes.
+    KALSHI_ENABLED = _bool("KALSHI_ENABLED", True)
+    KALSHI_API_BASE = os.getenv("KALSHI_API_BASE", "")  # vacío = hosts por defecto
+    KALSHI_SERIES = [s.strip() for s in os.getenv("KALSHI_SERIES", "KXBTC15M,KXETH15M,KXBTCD,KXETHD").split(",") if s.strip()]
+    # Ventana de tiempo hasta el vencimiento en la que se opera (minutos).
+    KALSHI_UP15M_MIN_MINUTES = _float("KALSHI_UP15M_MIN_MINUTES", 3.0)
+    KALSHI_UP15M_MAX_MINUTES = _float("KALSHI_UP15M_MAX_MINUTES", 13.0)
+    KALSHI_LADDER_MIN_MINUTES = _float("KALSHI_LADDER_MIN_MINUTES", 10.0)
+    KALSHI_LADDER_MAX_MINUTES = _float("KALSHI_LADDER_MAX_MINUTES", 360.0)
+    # Modelo: multiplicador de volatilidad (colas gordas) y peso del modelo frente
+    # al punto medio del mercado (1.0 = solo modelo, 0.0 = solo mercado).
+    KALSHI_VOL_MULT = _float("KALSHI_VOL_MULT", 1.2)
+    KALSHI_MODEL_WEIGHT = _float("KALSHI_MODEL_WEIGHT", 0.6)
+    # Filtros de entrada: valor esperado NETO de comisión por contrato, rango de
+    # precio del lado comprado (evita extremos donde la comisión pesa), spread
+    # máximo yes_ask-yes_bid y tamaño mínimo disponible al ask.
+    KALSHI_MIN_EV_NET = _float("KALSHI_MIN_EV_NET", 0.04)
+    KALSHI_MIN_PRICE = _float("KALSHI_MIN_PRICE", 0.10)
+    KALSHI_MAX_PRICE = _float("KALSHI_MAX_PRICE", 0.90)
+    KALSHI_MAX_SPREAD = _float("KALSHI_MAX_SPREAD", 0.06)
+    KALSHI_MIN_ASK_SIZE = _float("KALSHI_MIN_ASK_SIZE", 5.0)
+    # Concurrencia: máximo de señales abiertas a la vez y por evento (una escalera
+    # son strikes casi idénticos: apostar a varios es la misma apuesta repetida).
+    KALSHI_MAX_OPEN_SIGNALS = _int("KALSHI_MAX_OPEN_SIGNALS", 4)
+    KALSHI_MAX_OPEN_PER_EVENT = _int("KALSHI_MAX_OPEN_PER_EVENT", 1)
+    # Piso de stake propio de Kalshi (el global MIN_STAKE_USD=1.0 sería 5% de $20 por
+    # señal, demasiado para un módulo que opera muchas veces al día).
+    KALSHI_MIN_STAKE_USD = _float("KALSHI_MIN_STAKE_USD", 0.25)
+    # Alerta por Telegram si el precio spot o la API de Kalshi fallan N ciclos seguidos.
+    KALSHI_FEED_ALERT_STREAK = _int("KALSHI_FEED_ALERT_STREAK", 5)
+    KALSHI_FEED_ALERT_INTERVAL_SECONDS = _int("KALSHI_FEED_ALERT_INTERVAL_SECONDS", 24 * 3600)
+
     @classmethod
     def validate(cls):
         problems = []

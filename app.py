@@ -38,6 +38,8 @@ from signal_engine import compute_indicator_snapshot, generate_signal
 from risk_manager import RiskManager, format_blocked_message, module_drawdown_mult
 from trade_planner import compute_plan
 from telegram_notifier import TelegramNotifier
+from kalshi_client import KalshiClient, SpotFeed
+from kalshi_cycle import run_kalshi_cycle as _kalshi_cycle_impl, run_kalshi_resolve as _kalshi_resolve_impl
 from format_utils import build_crypto_memo, format_money
 from position_manager import PositionManager
 from polymarket_client import PolymarketClient
@@ -737,6 +739,49 @@ async def polymarket_resolve_get(request: Request):
 @app.post("/api/polymarket_resolve")
 async def polymarket_resolve_post(request: Request):
     return await _polymarket_resolve_endpoint(request)
+
+
+# ────────────────────────────────────────────────────────────────────
+# NUEVO (17/12/2026, pedido del usuario): módulo Kalshi (cripto, SIMULADO).
+#   /api/kalshi_cycle    -> cron cada ~2 min: busca y guarda señales nuevas
+#   /api/kalshi_resolve  -> cron cada ~5 min: cierra señales liquidadas y aplica P&L
+# Ver kalshi_signal_engine.py / kalshi_cycle.py. No envía órdenes.
+# ────────────────────────────────────────────────────────────────────
+def run_kalshi_cycle_job():
+    config = Config
+    db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    return _kalshi_cycle_impl(config, db, KalshiClient(config), SpotFeed(), TelegramNotifier(config))
+
+def run_kalshi_resolve_job():
+    config = Config
+    db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    return _kalshi_resolve_impl(config, db, KalshiClient(config))
+
+async def _kalshi_endpoint(request: Request, job):
+    expected = os.environ.get("CRON_SECRET")
+    auth = request.headers.get("Authorization", "")
+    if expected and auth != f"Bearer {expected}":
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    try:
+        return JSONResponse(job(), status_code=200)
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
+@app.get("/api/kalshi_cycle")
+async def kalshi_cycle_get(request: Request):
+    return await _kalshi_endpoint(request, run_kalshi_cycle_job)
+
+@app.post("/api/kalshi_cycle")
+async def kalshi_cycle_post(request: Request):
+    return await _kalshi_endpoint(request, run_kalshi_cycle_job)
+
+@app.get("/api/kalshi_resolve")
+async def kalshi_resolve_get(request: Request):
+    return await _kalshi_endpoint(request, run_kalshi_resolve_job)
+
+@app.post("/api/kalshi_resolve")
+async def kalshi_resolve_post(request: Request):
+    return await _kalshi_endpoint(request, run_kalshi_resolve_job)
     
 @app.get("/api/polymarket_history")
 async def polymarket_history(request: Request):

@@ -141,7 +141,8 @@ class SupabaseDatabase:
         return returns
 
     def apply_binary_signal_pnl(self, module, my_prob, market_price, outcome, exit_price=None,
-                                 signal_id=None, signal_table=None, drawdown_mult=1.0):
+                                 signal_id=None, signal_table=None, drawdown_mult=1.0,
+                                 min_stake_usd=None):
         """
         NUEVO (07/09/2026, pedido del usuario): simula el equity de un
         módulo de mercados binarios (clima, MLB -- ambos con my_prob/
@@ -190,7 +191,9 @@ class SupabaseDatabase:
             "p_outcome": outcome,
             "p_exit_price": exit_price,
             "p_risk_pct": risk_pct,
-            "p_min_stake_usd": Config.MIN_STAKE_USD,
+            # NUEVO (17/12/2026): Kalshi pasa su propio piso (KALSHI_MIN_STAKE_USD);
+            # el resto de los módulos no pasa nada y sigue con Config.MIN_STAKE_USD.
+            "p_min_stake_usd": Config.MIN_STAKE_USD if min_stake_usd is None else min_stake_usd,
             "p_hard_cap_pct": Config.HARD_CAP_PCT,
             "p_default": 20.0,
         }).execute())
@@ -813,6 +816,32 @@ class SupabaseDatabase:
             import logging
             logging.getLogger(__name__).warning("record_mlb_signal: insert con columnas extra falló, reintentando sin ellas", exc_info=True)
             _with_retry(lambda: self.client.table("mlb_signals").insert(row).execute())
+
+    # ── NUEVO (17/12/2026, pedido del usuario): módulo Kalshi (simulado) ──
+    # Tabla kalshi_signals (ver schema.sql). Un mercado (ticker) tiene como mucho una
+    # señal: el índice único evita duplicarla si dos ciclos se solapan.
+    def insert_kalshi_signal(self, row):
+        """Inserta la señal; devuelve la fila o None si ya existía (ticker repetido)."""
+        try:
+            res = _with_retry(lambda: self.client.table("kalshi_signals").insert(row).execute())
+            return res.data[0] if res.data else None
+        except Exception as e:
+            if "duplicate" in str(e).lower() or "23505" in str(e):
+                return None
+            raise
+
+    def get_open_kalshi_signals(self):
+        res = _with_retry(lambda: self.client.table("kalshi_signals").select("*").is_("outcome", "null").execute())
+        return res.data or []
+
+    def resolve_kalshi_signal(self, signal_id, outcome, expiration_value=None):
+        """Marca el resultado una sola vez (is outcome null): si dos resolutores corren
+        a la vez, solo uno gana y aplica el P&L."""
+        update = {"outcome": outcome, "ts_resolved": _now_iso()}
+        if expiration_value is not None:
+            update["expiration_value"] = str(expiration_value)
+        res = _with_retry(lambda: self.client.table("kalshi_signals").update(update).eq("id", signal_id).is_("outcome", "null").execute())
+        return bool(res.data)
 
     def get_open_mlb_signals(self):
         res = _with_retry(lambda: self.client.table("mlb_signals").select("*").is_("outcome", "null").execute())

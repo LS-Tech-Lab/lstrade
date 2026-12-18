@@ -408,3 +408,52 @@ begin
   return jsonb_build_object('dry_run', p_dry_run, 'indicator_snapshots', v_snap, 'poly_notify_keys', v_notify);
 end;
 $$;
+
+
+-- ─────────────────────────────────────────────────────────────────────
+-- NUEVO (17/12/2026, pedido del usuario): módulo Kalshi (cripto, SIMULADO).
+-- Una fila por señal: se guarda el modelo (my_prob, model_prob_yes, sigma), lo que
+-- cuesta entrar (market_price = ask del lado comprado, fee_per_contract y
+-- eff_price = ask + comisión, que es el precio que usa apply_binary_signal_pnl)
+-- y el resultado. Un mercado (ticker) tiene como mucho una señal. RLS activado
+-- sin políticas, como el resto: solo accede la clave de servicio.
+-- Migración aplicada en Supabase: add_kalshi_signals_table.
+-- ─────────────────────────────────────────────────────────────────────
+create table if not exists kalshi_signals (
+    id bigserial primary key,
+    ticker text not null,
+    event_ticker text,
+    series_ticker text,
+    asset text,                       -- BTC | ETH
+    market_kind text,                 -- up15m | ladder
+    title text,
+    strike_type text,
+    floor_strike double precision,
+    cap_strike double precision,
+    direction text not null,          -- lado comprado: YES | NO
+    my_prob double precision not null,        -- prob. (ya encogida hacia el mercado) de que gane el lado comprado
+    model_prob_yes double precision,          -- prob. SÍ del modelo puro
+    market_price double precision not null,   -- ask del lado comprado
+    fee_per_contract double precision,
+    eff_price double precision not null,      -- ask + comisión
+    ev_net double precision,
+    spot double precision,
+    sigma_per_min double precision,
+    minutes_left double precision,
+    close_time timestamptz,
+    model_version text,
+    ts_signaled timestamptz not null default now(),
+    outcome text,                     -- win | loss | void
+    ts_resolved timestamptz,
+    expiration_value text,
+    stake_dollars double precision,
+    pnl_dollars double precision
+);
+create unique index if not exists kalshi_signals_ticker_key on kalshi_signals (ticker);
+create index if not exists kalshi_signals_open_idx on kalshi_signals (ts_signaled) where outcome is null;
+create index if not exists kalshi_signals_resolved_idx on kalshi_signals (ts_resolved desc) where outcome is not null;
+alter table kalshi_signals enable row level security;
+-- Base del equity del módulo (arranca en $20 como el resto); se inserta una sola vez.
+insert into equity_history (ts, equity, module)
+select now(), 20, 'kalshi'
+where not exists (select 1 from equity_history where module = 'kalshi');

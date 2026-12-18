@@ -1,0 +1,417 @@
+"""Tests sin red del módulo Kalshi (simulado). Ejecutar: python -m pytest test_kalshi.py -q"""
+import math
+import os
+from datetime import datetime, timedelta, timezone
+
+os.environ.setdefault("SUPABASE_URL", "http://x")
+os.environ.setdefault("SUPABASE_KEY", "x")
+
+import pytest
+
+from config import Config
+import kalshi_signal_engine as eng
+import kalshi_cycle as cyc
+from kalshi_client import KalshiClient, SpotFeed
+
+NOW = datetime(2026, 12, 17, 18, 0, 0, tzinfo=timezone.utc)
+
+
+# ───────────────────────── motor ─────────────────────────
+def test_fee_formula_matches_kalshi_schedule():
+    # 100 contratos a 50c con multiplicador 1 => $1.75 (tabla oficial)
+    assert eng.kalshi_fee_per_contract(0.5) * 100 == pytest.approx(1.75)
+    assert eng.kalshi_fee_per_contract(0.5, multiplier=0) == 0
+    assert eng.kalshi_fee_per_contract(0.0) == 0 and eng.kalshi_fee_per_contract(1.0) == 0
+
+
+def test_parse_helpers():
+    assert eng.parse_dollars("0.5600") == 0.56
+    assert eng.parse_dollars("") is None and eng.parse_dollars(None) is None and eng.parse_dollars("x") is None
+    assert eng.parse_ts("2026-12-17T18:15:00Z") == datetime(2026, 12, 17, 18, 15, tzinfo=timezone.utc)
+    assert eng.parse_ts("basura") is None
+
+
+def test_realized_sigma():
+    flat = [100.0] * 60
+    assert eng.realized_sigma_per_min(flat) is None          # varianza 0
+    assert eng.realized_sigma_per_min([100.0] * 5) is None   # pocos datos
+    zig = [100.0 * (1 + 0.001 * (-1) ** i) for i in range(120)]
+    s = eng.realized_sigma_per_min(zig)
+    assert 0.001 < s < 0.003
+
+
+def test_prob_yes_basics():
+    kw = dict(sigma_per_min=0.0005, minutes_left=8)
+    above = eng.prob_yes("greater_or_equal", 60000, None, spot=60060, **kw)
+    at = eng.prob_yes("greater_or_equal", 60000, None, spot=60000, **kw)
+    below = eng.prob_yes("greater_or_equal", 60000, None, spot=59940, **kw)
+    assert above > at > below
+    assert 0.45 < at < 0.5          # sin deriva: apenas bajo 50% por el término -σ²/2
+    assert 0.70 < above < 0.76
+    # less es el complemento de greater
+    lt = eng.prob_yes("less", None, 60000, spot=60060, **kw)
+    assert lt == pytest.approx(1 - above, abs=1e-9)
+    # between: P(entre) = P(>lo) - P(>hi)
+    btw = eng.prob_yes("between", 59900, 60100, spot=60000, **kw)
+    assert 0 < btw < 1
+    assert eng.prob_yes("custom", 1, 2, spot=60000, **kw) is None       # tipo no soportado
+    assert eng.prob_yes("greater", None, None, spot=60000, **kw) is None  # sin umbral: no se adivina
+    assert eng.prob_yes("greater", 60000, None, spot=60000, sigma_per_min=None, minutes_left=5) is None
+
+
+def test_prob_is_clamped():
+    p = eng.prob_yes("greater", 10, None, spot=60000, sigma_per_min=0.0005, minutes_left=5)
+    assert p == 0.99
+    p = eng.prob_yes("greater", 1e9, None, spot=60000, sigma_per_min=0.0005, minutes_left=5)
+    assert p == 0.01
+
+
+def test_effective_tau_never_collapses():
+    assert eng.effective_tau_minutes(10) == pytest.approx(10 - 2 / 3)
+    assert eng.effective_tau_minutes(0.1) == pytest.approx(1 / 3)
+
+
+def mk_market(**over):
+    m = {
+        "ticker": "KXBTC15M-26DEC171815-15", "event_ticker": "KXBTC15M-26DEC171815",
+        "status": "active", "close_time": (NOW + timedelta(minutes=8)).isoformat().replace("+00:00", "Z"),
+        "strike_type": "greater_or_equal", "floor_strike": 60000.0, "cap_strike": None,
+        "yes_bid_dollars": "0.5500", "yes_ask_dollars": "0.5700", "no_bid_dollars": "0.4300",
+        "no_ask_dollars": "0.4500", "yes_ask_size_fp": "100.00", "title": "BTC price up in next 15 mins?",
+    }
+    m.update(over)
+    return m
+
+
+def test_evaluate_finds_yes_edge():
+    cand, why = eng.evaluate_market(mk_market(), "KXBTC15M", 60060.0, 0.0005, NOW, Config)
+    assert why is None and cand["direction"] == "YES"
+    assert cand["market_kind"] == "up15m" and cand["asset"] == "BTC"
+    assert cand["eff_price"] == pytest.approx(cand["market_price"] + cand["fee_per_contract"], abs=1e-4)
+    assert cand["ev_net"] >= Config.KALSHI_MIN_EV_NET
+    assert cand["my_prob"] - cand["eff_price"] == pytest.approx(cand["ev_net"], abs=2e-4)
+
+
+def test_evaluate_finds_no_edge_on_overpriced_ladder_strike():
+    m = mk_market(
+        ticker="KXBTCD-26DEC1719-T61000", event_ticker="KXBTCD-26DEC1719", strike_type="greater",
+        floor_strike=61000.0, close_time=(NOW + timedelta(minutes=60)).isoformat().replace("+00:00", "Z"),
+        yes_bid_dollars="0.1400", yes_ask_dollars="0.1600", no_ask_dollars="0.8600",
+    )
+    cand, why = eng.evaluate_market(m, "KXBTCD", 60000.0, 0.0005, NOW, Config)
+    assert why is None and cand["direction"] == "NO" and cand["market_kind"] == "ladder"
+
+
+def test_evaluate_no_edge_when_market_agrees_with_model():
+    m = mk_market(yes_bid_dollars="0.7200", yes_ask_dollars="0.7400", no_ask_dollars="0.2900")
+    cand, why = eng.evaluate_market(m, "KXBTC15M", 60060.0, 0.0005, NOW, Config)
+    assert cand is None and why == "sin_edge"
+
+
+@pytest.mark.parametrize("over,reason", [
+    ({"status": "closed"}, "status"),
+    ({"floor_strike": None}, "sin_probabilidad"),
+    ({"close_time": None}, "sin_close_time"),
+    ({"yes_ask_dollars": "0.6500"}, "spread"),                       # spread 0.10 > 0.06
+    ({"yes_bid_dollars": ""}, "libro_incompleto"),
+])
+def test_evaluate_filters(over, reason):
+    cand, why = eng.evaluate_market(mk_market(**over), "KXBTC15M", 60060.0, 0.0005, NOW, Config)
+    assert cand is None and why == reason
+
+
+def test_evaluate_time_window():
+    too_soon = mk_market(close_time=(NOW + timedelta(minutes=1)).isoformat().replace("+00:00", "Z"))
+    too_far = mk_market(close_time=(NOW + timedelta(minutes=14)).isoformat().replace("+00:00", "Z"))
+    assert eng.evaluate_market(too_soon, "KXBTC15M", 60060.0, 0.0005, NOW, Config)[1] == "ventana_de_tiempo"
+    assert eng.evaluate_market(too_far, "KXBTC15M", 60060.0, 0.0005, NOW, Config)[1] == "ventana_de_tiempo"
+
+
+def test_evaluate_price_bounds_and_size():
+    # lado favorito demasiado caro (>0.90) no se compra
+    m = mk_market(yes_bid_dollars="0.9300", yes_ask_dollars="0.9500", no_ask_dollars="0.0800")
+    cand, _ = eng.evaluate_market(m, "KXBTC15M", 61000.0, 0.0005, NOW, Config)
+    assert cand is None or cand["direction"] != "YES"
+    # poco tamaño al ask del SÍ => no se compra el SÍ
+    thin = mk_market(yes_ask_size_fp="1.00")
+    cand, why = eng.evaluate_market(thin, "KXBTC15M", 60060.0, 0.0005, NOW, Config)
+    assert cand is None or cand["direction"] == "NO"
+
+
+def test_fee_multiplier_zero_improves_edge():
+    a, _ = eng.evaluate_market(mk_market(), "KXBTC15M", 60060.0, 0.0005, NOW, Config, fee_multiplier=1.0)
+    b, _ = eng.evaluate_market(mk_market(), "KXBTC15M", 60060.0, 0.0005, NOW, Config, fee_multiplier=0.0)
+    assert b["ev_net"] > a["ev_net"] and b["fee_per_contract"] == 0
+
+
+# ───────────────────────── ciclo / resolución ─────────────────────────
+class FakeDB:
+    def __init__(self, open_signals=None):
+        self.open = list(open_signals or [])
+        self.inserted, self.state, self.pnl_calls, self.resolved = [], {}, [], []
+        self._id = 100
+
+    def get_open_kalshi_signals(self):
+        return list(self.open)
+
+    def insert_kalshi_signal(self, row):
+        if any(r["ticker"] == row["ticker"] for r in self.inserted + self.open):
+            return None
+        self._id += 1
+        saved = dict(row, id=self._id)
+        self.inserted.append(saved)
+        return saved
+
+    def resolve_kalshi_signal(self, signal_id, outcome, expiration_value=None):
+        if signal_id in [r[0] for r in self.resolved]:
+            return False
+        self.resolved.append((signal_id, outcome, expiration_value))
+        return True
+
+    def apply_binary_signal_pnl(self, module, my_prob, price, outcome, **kw):
+        self.pnl_calls.append(dict(module=module, my_prob=my_prob, price=price, outcome=outcome, **kw))
+
+    def last_equity(self, module="crypto"):
+        return 20.0
+
+    def peak_equity_window(self, module="crypto", days=7.0):
+        return 20.0
+
+    def get_state(self, k, d=None):
+        return self.state.get(k, d)
+
+    def set_state(self, k, v):
+        self.state[k] = str(v)
+
+
+class FakeNotifier:
+    enabled = True
+
+    def __init__(self):
+        self.sent = []
+
+    def send_message(self, t):
+        self.sent.append(t)
+
+
+class FakeClient:
+    def __init__(self, by_series=None, markets=None, fail=False):
+        self.by_series, self.markets, self.fail = by_series or {}, markets or {}, fail
+
+    def get_markets_closing_between(self, series, lo, hi):
+        return None if self.fail else self.by_series.get(series, [])
+
+    def get_fee_multiplier(self, series):
+        return 1.0
+
+    def get_market(self, ticker):
+        return self.markets.get(ticker)
+
+
+class FakeSpot:
+    def __init__(self, px=60060.0, fresh=True, none=False):
+        self.px, self.fresh, self.none = px, fresh, none
+
+    def get_closes_1m(self, asset):
+        if self.none:
+            return None
+        end = int(NOW.timestamp()) - (30 if self.fresh else 900)
+        # camino determinista con oscilación ~0.05% por minuto
+        return [(end - 60 * (299 - i), self.px * (1 + 0.0005 * math.sin(i))) for i in range(300)]
+
+
+
+
+@pytest.fixture
+def cfg(monkeypatch):
+    monkeypatch.setattr(Config, "KALSHI_SERIES", ["KXBTC15M"])
+    monkeypatch.setattr(Config, "KALSHI_ENABLED", True)
+    return Config
+
+
+def test_cycle_inserts_one_signal_per_event(cfg):
+    good = mk_market()
+    better = mk_market(ticker="KXBTC15M-26DEC171815-20", yes_bid_dollars="0.4500", yes_ask_dollars="0.4700",
+                       no_ask_dollars="0.5500")  # mismo evento, más edge
+    db = FakeDB()
+    out = cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXBTC15M": [good, better]}), FakeSpot(), now=NOW)
+    assert out["status"] == "ok" and len(db.inserted) == 1
+    assert db.inserted[0]["ticker"].endswith("-20")        # el mejor del evento
+    assert db.inserted[0]["close_time"] and db.inserted[0]["eff_price"] > db.inserted[0]["market_price"]
+
+
+def test_cycle_skips_event_with_open_signal_and_respects_max_open(cfg, monkeypatch):
+    open_sig = [{"id": 1, "ticker": "KXBTC15M-26DEC171815-00", "event_ticker": "KXBTC15M-26DEC171815"}]
+    db = FakeDB(open_sig)
+    cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXBTC15M": [mk_market()]}), FakeSpot(), now=NOW)
+    assert db.inserted == []                                # ese evento ya tiene señal abierta
+    monkeypatch.setattr(Config, "KALSHI_MAX_OPEN_SIGNALS", 1)
+    db2 = FakeDB(open_sig)
+    other = mk_market(ticker="KXBTC15M-26DEC171830-15", event_ticker="KXBTC15M-26DEC171830")
+    cyc.run_kalshi_cycle(cfg, db2, FakeClient({"KXBTC15M": [other]}), FakeSpot(), now=NOW)
+    assert db2.inserted == []                               # sin cupos
+
+
+def test_cycle_no_duplicate_ticker(cfg):
+    db = FakeDB()
+    client = FakeClient({"KXBTC15M": [mk_market()]})
+    cyc.run_kalshi_cycle(cfg, db, client, FakeSpot(), now=NOW)
+    db.open = list(db.inserted)
+    cyc.run_kalshi_cycle(cfg, db, client, FakeSpot(), now=NOW)
+    assert len(db.inserted) == 1
+
+
+def test_cycle_disabled(monkeypatch):
+    monkeypatch.setattr(Config, "KALSHI_ENABLED", False)
+    assert cyc.run_kalshi_cycle(Config, FakeDB(), FakeClient(), FakeSpot(), now=NOW) == {"status": "disabled"}
+
+
+def test_stale_or_missing_spot_blocks_trading_and_counts_as_failure(cfg):
+    for spot in (FakeSpot(fresh=False), FakeSpot(none=True)):
+        db = FakeDB()
+        out = cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXBTC15M": [mk_market()]}), spot, now=NOW)
+        assert db.inserted == [] and out["feed"] == "failing"
+        assert db.state["kalshi_feed_fail_streak"] == "1"
+
+
+def test_feed_alert_after_streak_throttle_and_recovery(cfg, monkeypatch):
+    monkeypatch.setattr(Config, "KALSHI_FEED_ALERT_STREAK", 3)
+    db, n = FakeDB(), FakeNotifier()
+    bad = FakeClient(fail=True)
+    outs = [cyc.run_kalshi_cycle(cfg, db, bad, FakeSpot(), notifier=n, now=NOW)["feed"] for _ in range(4)]
+    assert outs == ["failing", "failing", "alerted", "failing"]
+    assert len(n.sent) == 1 and "Kalshi sin datos" in n.sent[0]
+    ok = cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXBTC15M": []}), FakeSpot(), notifier=n, now=NOW)
+    assert ok["feed"] == "healthy" and len(n.sent) == 2 and "volvió" in n.sent[1]
+    assert db.state["kalshi_feed_fail_streak"] == "0"
+
+
+def open_sig(direction="YES", close_minutes_ago=5, **over):
+    s = {"id": 7, "ticker": "KXBTC15M-26DEC171815-15", "event_ticker": "E", "direction": direction,
+         "my_prob": 0.66, "eff_price": 0.587,
+         "close_time": (NOW - timedelta(minutes=close_minutes_ago)).isoformat()}
+    s.update(over)
+    return s
+
+
+@pytest.mark.parametrize("direction,result,expected", [
+    ("YES", "yes", "win"), ("YES", "no", "loss"), ("NO", "no", "win"), ("NO", "yes", "loss"),
+])
+def test_resolve_win_loss_applies_pnl_with_fee_inclusive_price(cfg, direction, result, expected):
+    db = FakeDB([open_sig(direction)])
+    client = FakeClient(markets={"KXBTC15M-26DEC171815-15": {"result": result, "expiration_value": "60123.4"}})
+    out = cyc.run_kalshi_resolve(cfg, db, client, now=NOW)
+    assert out["resolved"] == [{"ticker": "KXBTC15M-26DEC171815-15", "outcome": expected}]
+    call = db.pnl_calls[0]
+    assert call["module"] == "kalshi" and call["outcome"] == expected
+    assert call["price"] == 0.587                         # ask + comisión
+    assert call["signal_table"] == "kalshi_signals" and call["min_stake_usd"] == Config.KALSHI_MIN_STAKE_USD
+    assert db.resolved[0][2] == "60123.4"
+
+
+def test_resolve_waits_before_close_and_when_unsettled_or_api_down(cfg):
+    future = open_sig(close_minutes_ago=-3)
+    db = FakeDB([future])
+    assert cyc.run_kalshi_resolve(cfg, db, FakeClient(), now=NOW)["still_open"] == 1
+    db = FakeDB([open_sig()])
+    out = cyc.run_kalshi_resolve(cfg, db, FakeClient(markets={"KXBTC15M-26DEC171815-15": {"result": ""}}), now=NOW)
+    assert out["resolved"] == [] and out["still_open"] == 1 and db.pnl_calls == []
+    out = cyc.run_kalshi_resolve(cfg, FakeDB([open_sig()]), FakeClient(markets={}), now=NOW)  # get_market -> None
+    assert out["request_errors"] == 1
+
+
+def test_resolve_voids_after_72h_without_pnl(cfg):
+    db = FakeDB([open_sig(close_minutes_ago=73 * 60)])
+    out = cyc.run_kalshi_resolve(cfg, db, FakeClient(markets={"KXBTC15M-26DEC171815-15": {}}), now=NOW)
+    assert out["resolved"][0]["outcome"] == "void" and db.pnl_calls == []
+
+
+def test_resolve_pnl_failure_does_not_lose_the_result(cfg):
+    db = FakeDB([open_sig()])
+
+    def boom(*a, **k):
+        raise RuntimeError("rpc caída")
+    db.apply_binary_signal_pnl = boom
+    out = cyc.run_kalshi_resolve(cfg, db, FakeClient(markets={"KXBTC15M-26DEC171815-15": {"result": "yes"}}), now=NOW)
+    assert out["resolved"][0]["outcome"] == "win" and db.resolved
+
+
+# ───────────────────────── cliente ─────────────────────────
+class R:
+    def __init__(self, status=200, body=None):
+        self.status_code, self._b = status, body or {}
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+    def json(self):
+        return self._b
+
+
+class S:
+    def __init__(self, handler):
+        self.handler, self.calls, self.headers = handler, [], {}
+
+    def get(self, url, params=None, timeout=None):
+        self.calls.append((url, dict(params or {})))
+        return self.handler(url, params or {})
+
+
+def test_client_falls_back_to_second_host_and_paginates():
+    def h(url, params):
+        if "external-api" in url:
+            return R(503)
+        if params.get("cursor") == "c2":
+            return R(200, {"markets": [{"ticker": "B"}], "cursor": ""})
+        return R(200, {"markets": [{"ticker": "A"}], "cursor": "c2"})
+    c = KalshiClient(session=S(h))
+    out = c.get_markets_closing_between("KXBTC15M", 100, 200)
+    assert [m["ticker"] for m in out] == ["A", "B"]
+    p = c.session.calls[0][1]
+    assert p["series_ticker"] == "KXBTC15M" and p["min_close_ts"] == 100 and p["max_close_ts"] == 200
+    assert "status" not in p      # min/max_close_ts solo es compatible con status vacío
+
+
+def test_client_get_market_not_found_vs_failure():
+    c = KalshiClient(session=S(lambda u, p: R(404)))
+    assert c.get_market("X") == {}
+    c = KalshiClient(session=S(lambda u, p: R(500)))
+    assert c.get_market("X") is None
+
+
+def test_client_fee_multiplier():
+    c = KalshiClient(session=S(lambda u, p: R(200, {"series": {"fee_type": "quadratic", "fee_multiplier": 0.5}})))
+    assert c.get_fee_multiplier("KXBTCD") == 0.5
+    assert len(c.session.calls) == 1 and c.get_fee_multiplier("KXBTCD") == 0.5 and len(c.session.calls) == 1  # caché
+    assert KalshiClient(session=S(lambda u, p: R(200, {"series": {"fee_type": "fee_free"}}))).get_fee_multiplier("X") == 0.0
+    assert KalshiClient(session=S(lambda u, p: R(500))).get_fee_multiplier("X") == 1.0  # conservador
+
+
+def test_spot_feed_coinbase_then_kraken_fallback():
+    cb = [[1700000120, 1, 2, 1, 101.0, 5], [1700000060, 1, 2, 1, 100.0, 5]]   # más nuevo primero
+
+    def h(url, params):
+        if "coinbase" in url:
+            return R(200, cb)
+        return R(500)
+    out = SpotFeed(session=S(h)).get_closes_1m("BTC")
+    assert out == [(1700000060, 100.0), (1700000120, 101.0)]                  # ascendente
+
+    kr = {"result": {"XXBTZUSD": [[1700000060, "1", "2", "1", "99.5", "1", "1", 1]], "last": 1}}
+
+    def h2(url, params):
+        return R(500) if "coinbase" in url else R(200, kr)
+    assert SpotFeed(session=S(h2)).get_closes_1m("BTC") == [(1700000060, 99.5)]
+    assert SpotFeed(session=S(lambda u, p: R(500))).get_closes_1m("BTC") is None
+    assert SpotFeed(session=S(h)).get_closes_1m("DOGE") is None
+
+
+def test_string_strikes_are_accepted_and_malformed_market_does_not_break_cycle(cfg):
+    cand, why = eng.evaluate_market(mk_market(floor_strike="60000.0"), "KXBTC15M", 60060.0, 0.0005, NOW, Config)
+    assert why is None and cand["floor_strike"] == 60000.0
+    bad = mk_market(ticker="BAD", event_ticker="EVT-BAD", yes_bid_dollars=object())   # float(object()) -> TypeError
+    db = FakeDB()
+    out = cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXBTC15M": [bad, mk_market()]}), FakeSpot(), now=NOW)
+    assert out["status"] == "ok" and [r["ticker"] for r in db.inserted] == ["KXBTC15M-26DEC171815-15"]
+    assert out["series"]["KXBTC15M"]["discarded"].get("error_de_datos") == 1 or out["series"]["KXBTC15M"]["discarded"].get("libro_incompleto") == 1

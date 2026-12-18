@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { parseTs } from "./_ui/shared";
 import CriptoTab from "./_ui/tabs/CriptoTab";
 
+const KalshiTab = dynamic(() => import("./_ui/tabs/KalshiTab"), { loading: () => <TabSkeleton /> });
 const PolymarketTab = dynamic(() => import("./_ui/tabs/PolymarketTab"), { loading: () => <TabSkeleton /> });
 const WeatherTab = dynamic(() => import("./_ui/tabs/WeatherTab"), { loading: () => <TabSkeleton /> });
 const MlbTab = dynamic(() => import("./_ui/tabs/MlbTab"), { loading: () => <TabSkeleton /> });
@@ -20,8 +21,8 @@ const MlbTab = dynamic(() => import("./_ui/tabs/MlbTab"), { loading: () => <TabS
 // de clima en cron-job.org).
 const DASHBOARD_SHOW_WEATHER_TAB = false;
 
-const TAB_IDS = ["cripto", "polymarket", ...(DASHBOARD_SHOW_WEATHER_TAB ? ["clima"] : []), "mlb"];
-const TAB_LABELS = { cripto: "Cripto", polymarket: "Polymarket", clima: "Clima", mlb: "MLB" };
+const TAB_IDS = ["cripto", "kalshi", "polymarket", ...(DASHBOARD_SHOW_WEATHER_TAB ? ["clima"] : []), "mlb"];
+const TAB_LABELS = { cripto: "Cripto", kalshi: "Kalshi", polymarket: "Polymarket", clima: "Clima", mlb: "MLB" };
 
 // Patrón WAI-ARIA de pestañas: tablist/tab/tabpanel, una sola pestaña en el
 // orden de tabulación (roving tabindex) y flechas/Home/End para moverse.
@@ -294,6 +295,7 @@ export default function Dashboard() {
       <Tabs active={tab} onChange={changeTab} />
       <div role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === "cripto" && <CriptoTab data={data} onReload={load} />}
+        {tab === "kalshi" && <KalshiTab data={data} />}
         {tab === "polymarket" && <PolymarketTab data={data} />}
         {DASHBOARD_SHOW_WEATHER_TAB && tab === "clima" && <WeatherTab data={data} />}
         {tab === "mlb" && <MlbTab data={data} />}
