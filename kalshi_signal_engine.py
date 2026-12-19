@@ -92,6 +92,41 @@ def realized_sigma_per_min(closes, short_n=30, long_n=240):
     return math.sqrt(v) if v > 0 else None
 
 
+def _log_ret_over(closes, minutes):
+    """Log-retorno de los últimos `minutes` minutos usando la vela más cercana por tiempo
+    (las velas faltantes no desalinean la ventana). None si no hay historial suficiente."""
+    if not closes or len(closes) < 2:
+        return None
+    last_ts, last = closes[-1]
+    target = last_ts - minutes * 60
+    ref = next((c for ts, c in reversed(closes) if ts <= target), None)
+    if ref is None or ref <= 0 or last <= 0:
+        return None
+    return math.log(last / ref)
+
+
+def _sigma(closes_only, n):
+    rets = [math.log(b / a) for a, b in zip(closes_only[-(n + 1):], closes_only[-n:]) if a > 0 and b > 0]
+    if len(rets) < 10:
+        return None
+    m = sum(rets) / len(rets)
+    v = sum((x - m) ** 2 for x in rets) / max(len(rets) - 1, 1)
+    return math.sqrt(v) if v > 0 else None
+
+
+def compute_spot_features(closes):
+    """Variables del spot para el modo sombra (NUEVO 19/12/2026): retornos recientes y
+    volatilidad corta/larga por separado. Sirven para probar, con datos, si algo predice el
+    resultado más allá del precio del mercado (momentum, régimen de volatilidad).
+    `closes`: [(ts, close)] ascendente."""
+    only = [c for _, c in closes] if closes else []
+    return {
+        "ret_5m": _log_ret_over(closes, 5), "ret_15m": _log_ret_over(closes, 15),
+        "ret_60m": _log_ret_over(closes, 60), "ret_240m": _log_ret_over(closes, 240),
+        "sigma_short": _sigma(only, 30), "sigma_long": _sigma(only, 240),
+    }
+
+
 def effective_tau_minutes(minutes_left):
     """Minutos efectivos de incertidumbre. Kalshi liquida con el PROMEDIO de los
     60 valores del índice en el último minuto (no con el último tick): la varianza
@@ -230,10 +265,18 @@ def pick_best(candidates):
 
 
 # ───────────────────────── modo sombra ─────────────────────────
+# Columnas de variables del spot que se agregan a cada fila de sombra (ver compute_spot_features).
+SHADOW_FEATURE_COLUMNS = ("ret_5m", "ret_15m", "ret_60m", "ret_240m", "sigma_short", "sigma_long",
+                          "btc_ret_15m", "btc_ret_60m")
+# Columnas ORIGINALES de kalshi_shadow: si la migración de las nuevas aún no está aplicada,
+# el registro se reintenta solo con estas para no perder la medición.
+SHADOW_BASE_COLUMNS = ("ticker", "bucket", "event_ticker", "series_ticker", "asset", "market_kind", "strike_type",
+                       "floor_strike", "cap_strike", "spot", "sigma_per_min", "minutes_left", "model_prob_yes",
+                       "yes_bid", "yes_ask", "no_ask", "mid", "decision", "close_time")
 SHADOW_DECISIONS = ("traded", "candidato", "sin_edge", "spread")  # los demás descartes no tienen precio útil
 
 
-def shadow_row(market, series_ticker, spot, sigma_per_min, now, cfg, decision):
+def shadow_row(market, series_ticker, spot, sigma_per_min, now, cfg, decision, features=None):
     """Fila para kalshi_shadow de un mercado evaluado, o None si falta lo necesario
     (libro incompleto, umbral ausente, fuera de la ventana de tiempo)."""
     close = parse_ts(market.get("close_time"))
@@ -261,6 +304,14 @@ def shadow_row(market, series_ticker, spot, sigma_per_min, now, cfg, decision):
         "minutes_left": round(minutes_left, 2), "model_prob_yes": round(p_yes, 4),
         "yes_bid": yes_bid, "yes_ask": yes_ask, "no_ask": no_ask,
         "mid": round((yes_bid + yes_ask) / 2.0, 4), "decision": decision, "close_time": close.isoformat(),
+        # Datos del libro (campos *_fp / *_dollars de la API de Kalshi): sirven para medir
+        # desequilibrio de órdenes, actividad y último precio operado frente al punto medio.
+        "yes_bid_size": parse_dollars(market.get("yes_bid_size_fp")),
+        "yes_ask_size": parse_dollars(market.get("yes_ask_size_fp")),
+        "last_price": parse_dollars(market.get("last_price_dollars")),
+        "volume_24h": parse_dollars(market.get("volume_24h_fp")),
+        "open_interest": parse_dollars(market.get("open_interest_fp")),
+        **{k: (round(v, 6) if isinstance(v, float) else v) for k, v in (features or {}).items() if k in SHADOW_FEATURE_COLUMNS},
     }
 
 

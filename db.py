@@ -366,6 +366,17 @@ class Database:
         ).fetchone()
         return row["n"] if row else 0
 
+    def count_crypto_entries_since(self, since_iso):
+        """NUEVO (19/12/2026): paridad con supabase_db.py (tope diario de aperturas). ts_opened se
+        guarda acá como epoch en segundos."""
+        from datetime import datetime
+        since = datetime.fromisoformat(since_iso).timestamp()
+        total = 0
+        for table in ("open_trades", "closed_trades"):
+            row = self.conn.execute(f"SELECT COUNT(*) as n FROM {table} WHERE ts_opened >= ?", (since,)).fetchone()
+            total += row["n"] if row else 0
+        return total
+
     def has_open_trade_for_symbol(self, symbol):
         """
         FIX: paridad con supabase_db.py — ver docstring allá. Sin esto no

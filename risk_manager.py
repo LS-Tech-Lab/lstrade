@@ -285,6 +285,16 @@ class RiskManager:
             self.halt(f"Drawdown {dd_pct:.2f}% superó el límite crítico de {self.config.MAX_DRAWDOWN_KILL_PCT}%")
         return dd_pct
 
+    def _entries_today(self):
+        """Aperturas de cripto desde las 00:00 UTC (abiertas + cerradas hoy); None si no se puede medir."""
+        try:
+            from datetime import datetime, timezone
+            midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            return int(self.db.count_crypto_entries_since(midnight.isoformat()))
+        except Exception as e:
+            log.warning(f"No se pudo contar las aperturas de hoy: {e}")
+            return None
+
     def check(self, symbol, signal, equity, ticker=None):
         atr_val = signal["atr"]
         price = signal["price"]
@@ -456,6 +466,20 @@ class RiskManager:
             "ok": not already_open,
             "fail_reason": f"Ya hay una posición abierta en {symbol} — no se abre otra hasta cerrarla",
         })
+
+        # NUEVO (19/12/2026): tope de aperturas nuevas por día UTC (ver Config.CRYPTO_MAX_NEW_ENTRIES_PER_DAY).
+        # Cuenta las posiciones abiertas Y las ya cerradas hoy. Si no se puede verificar (por ejemplo
+        # el modo VPS con SQLite, sin ese método), el check se omite: es un límite de frecuencia, no
+        # de capital, y bloquear toda operación por una lectura fallida sería peor.
+        max_entries_day = getattr(self.config, "CRYPTO_MAX_NEW_ENTRIES_PER_DAY", 0) or 0
+        if max_entries_day > 0:
+            entries_today = self._entries_today()
+            if entries_today is not None:
+                checks.append({
+                    "label": f"Aperturas hoy (UTC): {entries_today} < {max_entries_day}",
+                    "ok": entries_today < max_entries_day,
+                    "fail_reason": f"Ya se abrieron {entries_today} operaciones hoy (tope {max_entries_day} por día) — se espera a mañana",
+                })
 
         overall_pass = all(c["ok"] for c in checks)
         return {

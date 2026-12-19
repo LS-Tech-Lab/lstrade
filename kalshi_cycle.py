@@ -16,8 +16,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from kalshi_signal_engine import (
-    asset_of, build_result_message, build_signal_message, evaluate_market, parse_ts,
-    realized_sigma_per_min, select_shadow_rows, shadow_row,
+    asset_of, build_result_message, build_signal_message, compute_spot_features, evaluate_market,
+    parse_ts, realized_sigma_per_min, select_shadow_rows, shadow_row,
 )
 
 log = logging.getLogger(__name__)
@@ -73,29 +73,48 @@ def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
     for sig in open_signals:
         open_by_event[sig.get("event_ticker")] = open_by_event.get(sig.get("event_ticker"), 0) + 1
 
-    market_data = {}  # asset -> (spot, sigma) | None
+    market_data = {}   # asset -> (spot, sigma) | None
+    asset_feats = {}   # asset -> variables del spot para la sombra (retornos, volatilidad corta/larga)
     candidates, per_series, problems, shadow_all = [], {}, [], []
+    configured_assets = {asset_of(x) for x in config.KALSHI_SERIES}
+
+    def load_asset(asset):
+        """Spot + volatilidad (+ variables de la sombra) de un activo; cacheado en el ciclo."""
+        if asset in market_data:
+            return market_data[asset]
+        report = asset in configured_assets   # BTC se carga también como factor de mercado, sin contar como falla
+        closes = spot.get_closes_1m(asset)
+        if not closes or now.timestamp() - closes[-1][0] > SPOT_MAX_AGE_SECONDS:
+            market_data[asset] = None
+            if report:
+                problems.append(f"spot {asset} {'viejo' if closes else 'sin datos'}")
+            return None
+        series_closes = [c for _, c in closes]
+        sigma = realized_sigma_per_min(series_closes)
+        market_data[asset] = (series_closes[-1], sigma) if sigma else None
+        if not sigma and report:
+            problems.append(f"volatilidad {asset} no calculable")
+        try:
+            asset_feats[asset] = compute_spot_features(closes)
+        except Exception:
+            asset_feats[asset] = {}
+        return market_data[asset]
+
+    if config.KALSHI_SHADOW_ENABLED:
+        load_asset("BTC")   # factor de mercado para las filas de ETH
     for series in config.KALSHI_SERIES:
         asset = asset_of(series)
         if asset is None:
             per_series[series] = {"error": "serie no soportada"}
             continue
-        if asset not in market_data:
-            closes = spot.get_closes_1m(asset)
-            if not closes or now.timestamp() - closes[-1][0] > SPOT_MAX_AGE_SECONDS:
-                market_data[asset] = None
-                problems.append(f"spot {asset} {'viejo' if closes else 'sin datos'}")
-            else:
-                series_closes = [c for _, c in closes]
-                sigma = realized_sigma_per_min(series_closes)
-                market_data[asset] = (series_closes[-1], sigma) if sigma else None
-                if not sigma:
-                    problems.append(f"volatilidad {asset} no calculable")
-        md = market_data[asset]
+        md = load_asset(asset)
         if md is None:
             per_series[series] = {"error": "sin precio spot"}
             continue
         spot_px, sigma = md
+        feats = dict(asset_feats.get(asset, {}))
+        btc = asset_feats.get("BTC", {})
+        feats["btc_ret_15m"], feats["btc_ret_60m"] = btc.get("ret_15m"), btc.get("ret_60m")
 
         up15 = series.endswith("15M")
         max_min = config.KALSHI_UP15M_MAX_MINUTES if up15 else config.KALSHI_LADDER_MAX_MINUTES
@@ -119,7 +138,7 @@ def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
                 reasons[why] = reasons.get(why, 0) + 1
             if config.KALSHI_SHADOW_ENABLED and (cand or why in ("sin_edge", "spread")):
                 try:
-                    srow = shadow_row(m, series, spot_px, sigma, now, config, "candidato" if cand else why)
+                    srow = shadow_row(m, series, spot_px, sigma, now, config, "candidato" if cand else why, features=feats)
                 except Exception:
                     srow = None
                 if srow:
@@ -136,6 +155,11 @@ def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
         if cur is None or c["ev_net"] > cur["ev_net"]:
             by_event[c["event_ticker"]] = c
 
+    # NUEVO (19/12/2026): con KALSHI_TRADING_ENABLED=false (por defecto) el ciclo solo MIDE:
+    # no abre señales ni avisa; la sombra y el resolutor siguen funcionando.
+    trading_enabled = bool(config.KALSHI_TRADING_ENABLED)
+    if not trading_enabled:
+        by_event = {}
     new_signals, traded_tickers = [], set()
     for c in sorted(by_event.values(), key=lambda x: x["ev_net"], reverse=True):
         if slots <= 0:
@@ -182,7 +206,8 @@ def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
     feed_ok = any("error" not in v for v in per_series.values())
     health = _feed_health(db, notifier, config, feed_ok, "; ".join(problems))
     return {"status": "ok", "new_signals": new_signals, "open_before": len(open_signals),
-            "series": per_series, "feed": health, "problems": problems, "shadow_logged": shadow_logged}
+            "series": per_series, "feed": health, "problems": problems, "shadow_logged": shadow_logged,
+            "trading": "enabled" if trading_enabled else "paused"}
 
 
 def run_kalshi_resolve(config, db, client, notifier=None, now=None):

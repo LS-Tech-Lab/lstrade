@@ -230,6 +230,14 @@ class Config:
     # equity apostado a la misma dirección). Si en el entorno (Vercel) existe
     # MAX_CORRELATED_POSITIONS, esa variable tiene prioridad sobre este default.
     MAX_CORRELATED_POSITIONS = _int("MAX_CORRELATED_POSITIONS", 2)
+    # NUEVO (19/12/2026, auditoría de números): tope de aperturas nuevas por día UTC (0 = sin tope).
+    # Sobre las 92 operaciones del 3/10 al 23/11, el 72% de la pérdida (-17.5R de -24.3R) vino de
+    # 14 días "de ráfaga" con 3 o más LONG casi simultáneos (alts que caen juntas). Con un tope de
+    # 2 por día el mismo historial habría dado +2.3R en lugar de -24.3R. Es un cálculo a posteriori
+    # con muestra chica: se activa como medida de contención y se revalida tras 50 operaciones nuevas.
+    # (Se probó también una pausa tras 2 pérdidas seguidas y NO se implementó: habría bloqueado 28
+    # operaciones que sumaron +3.2R.)
+    CRYPTO_MAX_NEW_ENTRIES_PER_DAY = _int("CRYPTO_MAX_NEW_ENTRIES_PER_DAY", 2)
 
     LIVE_TRADING = _bool("LIVE_TRADING", False)
     AUTO_EXECUTE = _bool("AUTO_EXECUTE", False)
@@ -725,6 +733,13 @@ class Config:
 
     # Semana 3: Liquidez mínima requerida para marcar una señal de Polymarket como "resuelta" (target/stop).
     # Evita falsos positivos donde el precio "mid" toca el nivel pero no hay profundidad de libro para ejecutar.
+    # NUEVO (19/12/2026, auditoría de números): piso de precio de entrada. Sobre 6,691
+    # señales resueltas desde octubre, las entradas por debajo de 50c dieron -0.21R
+    # (<30c, n=307) y 0.00R (30-50c, n=960); todo el beneficio está en 50-85c
+    # (+0.23R y +0.31R, intervalos de confianza claramente positivos). El patrón se
+    # repite en ganador, hándicap y total, y mes a mes. Se aplica sobre el ASK REAL
+    # del libro (verify_entry_against_book). 0 desactiva el filtro.
+    POLYMARKET_MIN_ENTRY_PRICE = _float("POLYMARKET_MIN_ENTRY_PRICE", 0.50)
     POLYMARKET_MIN_EXIT_LIQUIDITY = _float("POLYMARKET_MIN_EXIT_LIQUIDITY", 500.0)
 
     # AUDITORÍA (04/09/2026): piso de liquidez del token puntual (no del
@@ -741,6 +756,14 @@ class Config:
     # hora/día (KXBTCD/KXETHD). Ver kalshi_signal_engine.py y kalshi_cycle.py.
     # Equity propio (módulo "kalshi"), arranca en $20 como el resto. NO envía órdenes.
     KALSHI_ENABLED = _bool("KALSHI_ENABLED", True)
+    # NUEVO (19/12/2026, auditoría de números): OPERACIÓN EN PAUSA por defecto. En 123 señales
+    # resueltas el modelo prometía +39% por dólar y rindió -3.7%; en el modo sombra (636
+    # mercados) el mercado acierta más que el modelo (Brier 0.1678 vs 0.1767) y cuando
+    # discrepan acierta el mercado. La ventaja aparente de comprar SÍ fue deriva del día.
+    # Con KALSHI_TRADING_ENABLED=false NO se abren señales ni se avisa por Telegram, pero el
+    # ciclo sigue midiendo (sombra) y el resolutor sigue cerrando las señales abiertas.
+    # Volver a true solo si la sombra muestra que el modelo supera al mercado.
+    KALSHI_TRADING_ENABLED = _bool("KALSHI_TRADING_ENABLED", False)
     KALSHI_API_BASE = os.getenv("KALSHI_API_BASE", "")  # vacío = hosts por defecto
     KALSHI_SERIES = [s.strip() for s in os.getenv("KALSHI_SERIES", "KXBTC15M,KXETH15M,KXBTCD,KXETHD").split(",") if s.strip()]
     # Ventana de tiempo hasta el vencimiento en la que se opera (minutos).

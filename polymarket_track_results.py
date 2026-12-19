@@ -224,7 +224,7 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
                 # al cerrar el mercado en vez de por un cruce de precio a
                 # tiempo, y eso se deja explícito en el aviso de Telegram.
                 late_outcome = "target" if final_price >= sig["entry"] else "stop"
-                if not db.resolve_polymarket_signal(sig["id"], final_price, late_outcome):
+                if not db.resolve_polymarket_signal(sig["id"], final_price, late_outcome, observed_exit_price=final_price):
                     continue
                 # AUDITORÍA (07/09/2026, pedido del usuario): equity propio
                 # del módulo Polymarket -- acá no hay my_prob (no es un
@@ -288,7 +288,16 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
 
         outcome = "target" if hit_target else "stop"
         exit_price = sig["target"] if hit_target else sig["stop"]
-        if not db.resolve_polymarket_signal(sig["id"], exit_price, outcome):
+        # NUEVO (19/12/2026, auditoría de números): la señal se contabiliza en el NIVEL del
+        # stop/target (exit_price), pero lo que se observó al detectar el cruce fue
+        # current_price (punto medio del libro, o la última vela si el libro no vino) y lo
+        # que se podía vender era el mejor bid. Se guardan los dos para medir cuánto
+        # optimiza la simulación: en 2,513 de 2,540 stops (99%) la salida se registró
+        # EXACTAMENTE en el nivel, y las 19 veces que se observó un salto la pérdida
+        # promedió -3.5R (peor: -11.6R). No cambia el P&L del módulo, solo lo audita.
+        observed_bid = book.get("best_bid") if book else None
+        if not db.resolve_polymarket_signal(sig["id"], exit_price, outcome,
+                                            observed_exit_price=current_price, observed_exit_bid=observed_bid):
             continue  # otra invocación ya la había resuelto
 
         # AUDITORÍA (07/09/2026): ver comentario equivalente más arriba

@@ -531,3 +531,58 @@ select jsonb_build_object(
       from r group by 1) b)
 );
 $fn$;
+
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Auditoría de números (19/12/2026). Migraciones ya aplicadas en Supabase:
+--   polymarket_observed_exit, kalshi_shadow_features, crypto_excursions_and_regime.
+-- ─────────────────────────────────────────────────────────────────────
+
+-- Polymarket: precio realmente observado al detectar el cruce de stop/target (el P&L del módulo
+-- sigue usando exit_price, el nivel). Permite medir cuánto optimiza la simulación (saltos/gaps).
+alter table polymarket_signals
+  add column if not exists observed_exit_price double precision,   -- punto medio del libro al detectar el cruce
+  add column if not exists observed_exit_bid double precision;     -- mejor bid en ese momento (lo que se podía vender)
+create or replace view polymarket_exit_realism with (security_invoker = true) as
+select id, outcome, entry, stop, target, exit_price, observed_exit_price, observed_exit_bid, ts_resolved,
+  (exit_price - entry) / nullif(entry - stop, 0) as r_ideal,
+  (observed_exit_price - entry) / nullif(entry - stop, 0) as r_observado_mid,
+  (observed_exit_bid - entry) / nullif(entry - stop, 0) as r_observado_bid
+from polymarket_signals
+where outcome is not null and observed_exit_price is not null;
+
+-- Kalshi: variables del spot y del libro en cada fila de sombra, para probar qué predice el
+-- resultado más allá del precio del mercado.
+alter table kalshi_shadow
+  add column if not exists ret_5m double precision, add column if not exists ret_15m double precision,
+  add column if not exists ret_60m double precision, add column if not exists ret_240m double precision,
+  add column if not exists sigma_short double precision, add column if not exists sigma_long double precision,
+  add column if not exists btc_ret_15m double precision, add column if not exists btc_ret_60m double precision,
+  add column if not exists yes_bid_size double precision, add column if not exists yes_ask_size double precision,
+  add column if not exists last_price double precision, add column if not exists volume_24h double precision,
+  add column if not exists open_interest double precision;
+create or replace view kalshi_shadow_features with (security_invoker = true) as
+select id, ticker, event_ticker, market_kind, asset, minutes_left, model_prob_yes, mid, yes_bid, yes_ask,
+  case when result = 'yes' then 1.0 when result = 'no' then 0.0 end as y,
+  case when result = 'yes' then 1.0 when result = 'no' then 0.0 end - mid as residuo,
+  model_prob_yes - mid as gap_modelo,
+  ret_5m, ret_15m, ret_60m, ret_240m, sigma_short, sigma_long,
+  sigma_short / nullif(sigma_long, 0) as ratio_vol, btc_ret_15m, btc_ret_60m,
+  (yes_bid_size - yes_ask_size) / nullif(yes_bid_size + yes_ask_size, 0) as desequilibrio_libro,
+  last_price - mid as ultimo_vs_medio, volume_24h, open_interest,
+  extract(hour from ts_logged)::int as hora_utc, extract(dow from ts_logged)::int as dia_semana,
+  decision, ts_logged
+from kalshi_shadow where result in ('yes', 'no');
+
+-- Cripto: extremos de precio desde la apertura (MFE/MAE al cerrar) y régimen de BTC al entrar.
+alter table open_trades
+  add column if not exists max_price double precision, add column if not exists min_price double precision,
+  add column if not exists btc_bias text, add column if not exists btc_momentum double precision;
+alter table closed_trades
+  add column if not exists mfe_r double precision, add column if not exists mae_r double precision,
+  add column if not exists max_price double precision, add column if not exists min_price double precision,
+  add column if not exists btc_bias text, add column if not exists btc_momentum double precision;
+create or replace view crypto_trade_excursions with (security_invoker = true) as
+select id, symbol, direction, setup_type, outcome, r_multiple, mfe_r, mae_r, btc_bias, btc_momentum,
+  ts_opened, ts_closed, extract(epoch from (ts_closed - ts_opened)) / 3600.0 as horas
+from closed_trades where mfe_r is not null;

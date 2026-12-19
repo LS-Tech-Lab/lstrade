@@ -454,11 +454,13 @@ def run_cycle():
     snapshots = []
 
     btc_bias = None
+    btc_momentum_val = None   # NUEVO (19/12/2026): se guarda en la operación para medir régimen vs. resultado
     if "BTC/USDT" in config.SYMBOLS and time_left() > 2.0:
         try:
             btc_candles = exchange_client.fetch_ohlcv("BTC/USDT", timeframe="4h", limit=50)
             if btc_candles and len(btc_candles) >= 6:
                 btc_momentum = (btc_candles[-1]["c"] - btc_candles[-6]["c"]) / btc_candles[-6]["c"]
+                btc_momentum_val = btc_momentum
                 if btc_momentum > 0.015:
                     btc_bias = {"direction": "LONG"}
                 elif btc_momentum < -0.015:
@@ -525,6 +527,11 @@ def run_cycle():
         _maybe_send_heartbeat(db, notifier, equity, dd_pct, snapshots)
         return {"status": "no_signal", "equity": equity, "drawdown_pct": dd_pct, "errors": errors}
 
+    # NUEVO (19/12/2026): régimen de BTC al momento de la señal (momentum a 4h: >+1.5% LONG, <-1.5%
+    # SHORT, resto NEUTRAL). Viaja dentro de la señal hasta add_open_trade (incluida la ruta de
+    # aprobación manual, que lo lee del JSON guardado) y se copia a closed_trades.
+    best_signal["btc_bias"] = btc_bias["direction"] if btc_bias else None
+    best_signal["btc_momentum"] = round(btc_momentum_val, 5) if btc_momentum_val is not None else None
     notifier.send_alert(f"Señal detectada: {best_symbol} · {best_signal['type']} ({best_signal['direction']})")
     _touch_notification(db)
     try:
@@ -570,6 +577,7 @@ def run_cycle():
             plan["target"], plan["position_size"],
             setup_type=best_signal.get("type"), confidence=best_signal.get("confidence"), score=best_signal.get("score"),
             decision_id=decision_id, stake_dollars=plan.get("risk_amount"),
+            btc_bias=best_signal.get("btc_bias"), btc_momentum=best_signal.get("btc_momentum"),
         )
         return {"status": "paper_logged", "symbol": best_symbol}
 
@@ -600,6 +608,7 @@ def run_cycle():
             plan["position_size"], order_id,
             setup_type=best_signal.get("type"), confidence=best_signal.get("confidence"), score=best_signal.get("score"),
             decision_id=decision_id, stake_dollars=plan.get("risk_amount"),
+            btc_bias=best_signal.get("btc_bias"), btc_momentum=best_signal.get("btc_momentum"),
         )
         notifier.send_message(
             f"\u2705 Orden ejecutada automáticamente en {best_symbol}: {order_detail.get('status')}\n"
@@ -630,6 +639,7 @@ def run_cycle():
             plan["target"], plan["position_size"],
             setup_type=best_signal.get("type"), confidence=best_signal.get("confidence"), score=best_signal.get("score"),
             decision_id=decision_id, stake_dollars=plan.get("risk_amount"),
+            btc_bias=best_signal.get("btc_bias"), btc_momentum=best_signal.get("btc_momentum"),
         )
         return {"status": "no_telegram_configured_defaulted_to_paper", "symbol": best_symbol}
 
@@ -2043,6 +2053,7 @@ def handle_update(update):
                 plan["target"], plan["position_size"], order_id,
                 setup_type=signal.get("type"), confidence=signal.get("confidence"), score=signal.get("score"),
                 decision_id=decision_id, stake_dollars=plan.get("risk_amount") if plan else None,
+                btc_bias=signal.get("btc_bias"), btc_momentum=signal.get("btc_momentum"),
             )
             if order_detail.get("stop_order_error"):
                 notifier.send_message(

@@ -226,6 +226,7 @@ class FakeSpot:
 def cfg(monkeypatch):
     monkeypatch.setattr(Config, "KALSHI_SERIES", ["KXBTC15M"])
     monkeypatch.setattr(Config, "KALSHI_ENABLED", True)
+    monkeypatch.setattr(Config, "KALSHI_TRADING_ENABLED", True)   # por defecto está en pausa (ver config.py)
     return Config
 
 
@@ -583,3 +584,123 @@ def test_describe_bet_in_plain_words():
                                     "fee_per_contract": 0.016, "ev_net": 0.064, "spot": 1426.0, "sigma_per_min": 0.0009,
                                     "minutes_left": 12.0, "close_time": "2026-12-18T14:30:00+00:00"}, Config)
     assert "Apuesta: que ETH cierre por debajo del umbral" in msg
+
+
+
+# ───────────────────── auditoría 19/12: pausa de operación y sombra ampliada ─────────────────────
+def test_trading_is_paused_by_default():
+    assert Config.KALSHI_TRADING_ENABLED is False or "KALSHI_TRADING_ENABLED" in os.environ
+
+
+def test_paused_cycle_measures_but_does_not_trade_or_notify(cfg, monkeypatch):
+    monkeypatch.setattr(Config, "KALSHI_TRADING_ENABLED", False)
+    db, n = ShadowDB(), FakeNotifier()
+    out = cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXBTC15M": [mk_market()]}), FakeSpot(), notifier=n, now=NOW)
+    assert out["status"] == "ok" and out["trading"] == "paused"
+    assert db.inserted == [] and n.sent == []                       # ni señales ni Telegram
+    assert len(db.shadow_logged) == 1                                # pero la sombra sigue midiendo
+    assert db.shadow_logged[0]["decision"] == "candidato_no_operado"
+    assert out["feed"] == "healthy"                                  # la salud del feed no depende de operar
+
+
+def test_paused_resolver_still_closes_open_signals(cfg, monkeypatch):
+    monkeypatch.setattr(Config, "KALSHI_TRADING_ENABLED", False)
+    db = ShadowDB([open_sig("YES")])
+    out = cyc.run_kalshi_resolve(cfg, db, FakeClient(markets={"KXBTC15M-26DEC171815-15": {"result": "yes"}}), now=NOW)
+    assert out["resolved"][0]["outcome"] == "win" and db.pnl_calls
+
+
+def test_enabled_cycle_reports_trading_enabled(cfg):
+    out = cyc.run_kalshi_cycle(cfg, ShadowDB(), FakeClient({"KXBTC15M": [mk_market()]}), FakeSpot(), now=NOW)
+    assert out["trading"] == "enabled"
+
+
+def test_compute_spot_features_windows_and_vol():
+    base = 1_700_000_000
+    closes = [(base + 60 * i, 100.0 * math.exp(0.0002 * i + (0.0003 if i % 2 else -0.0003))) for i in range(300)]
+    f = eng.compute_spot_features(closes)
+    assert f["ret_5m"] == pytest.approx(math.log(closes[-1][1] / closes[-1 - 5][1]))
+    assert f["ret_60m"] == pytest.approx(math.log(closes[-1][1] / closes[-1 - 60][1]))
+    assert f["ret_240m"] is not None and f["sigma_short"] > 0 and f["sigma_long"] > 0
+    short = eng.compute_spot_features(closes[-50:])
+    assert short["ret_60m"] is None and short["ret_240m"] is None and short["ret_15m"] is not None   # sin historial: None
+    assert eng.compute_spot_features([])["ret_5m"] is None
+
+
+def test_features_skip_missing_candles_by_timestamp():
+    base = 1_700_000_000
+    closes = [(base, 100.0), (base + 60, 101.0), (base + 600, 110.0)]      # hueco de 9 minutos
+    f = eng.compute_spot_features(closes)
+    assert f["ret_5m"] == pytest.approx(math.log(110.0 / 101.0))           # la vela de hace >=5 min es la de +60s
+
+
+def test_shadow_row_includes_book_fields_and_features():
+    m = mk_market(yes_bid_size_fp="40.00", yes_ask_size_fp="10.00", last_price_dollars="0.5600",
+                  volume_24h_fp="1234.00", open_interest_fp="55.00")
+    feats = {"ret_5m": 0.0012, "ret_15m": 0.003, "sigma_short": 0.0006, "btc_ret_15m": 0.001, "no_es_columna": 9}
+    r = eng.shadow_row(m, "KXBTC15M", 60060.0, 0.0005, NOW, Config, "sin_edge", features=feats)
+    assert r["yes_bid_size"] == 40.0 and r["yes_ask_size"] == 10.0 and r["last_price"] == 0.56
+    assert r["volume_24h"] == 1234.0 and r["open_interest"] == 55.0
+    assert r["ret_5m"] == 0.0012 and r["btc_ret_15m"] == 0.001 and "no_es_columna" not in r
+    bare = eng.shadow_row(mk_market(), "KXBTC15M", 60060.0, 0.0005, NOW, Config, "sin_edge")
+    assert bare["yes_bid_size"] is None and "ret_5m" not in bare
+
+
+def test_cycle_attaches_asset_and_btc_factor_features(cfg, monkeypatch):
+    monkeypatch.setattr(Config, "KALSHI_SERIES", ["KXETH15M"])
+    eth = mk_market(ticker="KXETH15M-26DEC171815-15", event_ticker="KXETH15M-26DEC171815", floor_strike=1425.0)
+
+    class TwoAssets(FakeSpot):
+        def get_closes_1m(self, asset):
+            return super().get_closes_1m(asset)
+    db = ShadowDB()
+    cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXETH15M": [eth]}), TwoAssets(px=1426.0), now=NOW)
+    row = db.shadow_logged[0]
+    assert row["asset"] == "ETH" and row["ret_15m"] is not None
+    assert row["btc_ret_15m"] is not None and row["btc_ret_60m"] is not None       # BTC se carga como factor aunque no se opere
+    assert row["sigma_short"] > 0 and row["sigma_long"] > 0
+
+
+def test_btc_factor_failure_is_not_a_feed_failure(cfg, monkeypatch):
+    monkeypatch.setattr(Config, "KALSHI_SERIES", ["KXETH15M"])
+
+    class OnlyEth(FakeSpot):
+        def get_closes_1m(self, asset):
+            return None if asset == "BTC" else super().get_closes_1m(asset)
+    eth = mk_market(ticker="KXETH15M-26DEC171815-15", event_ticker="KXETH15M-26DEC171815", floor_strike=1425.0)
+    db = ShadowDB()
+    out = cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXETH15M": [eth]}), OnlyEth(px=1426.0), now=NOW)
+    assert out["feed"] == "healthy" and out["problems"] == []
+    assert db.shadow_logged[0]["btc_ret_15m"] is None                  # el dato falta, la fila se guarda igual
+
+
+def test_db_shadow_falls_back_to_base_columns_if_migration_missing():
+    import supabase_db
+
+    class T:
+        def __init__(self, owner):
+            self.owner = owner
+
+        def upsert(self, rows, **kw):
+            self.rows = rows
+            return self
+
+        def execute(self):
+            self.owner.calls.append(self.rows)
+            if len(self.owner.calls) == 1:
+                raise Exception("Could not find the 'ret_5m' column of 'kalshi_shadow' (PGRST204)")
+
+    class SB:
+        def __init__(self):
+            self.calls = []
+
+        def table(self, name):
+            return T(self)
+    db = supabase_db.SupabaseDatabase.__new__(supabase_db.SupabaseDatabase)
+    db.client = SB()
+    row = eng.shadow_row(mk_market(), "KXBTC15M", 60060.0, 0.0005, NOW, Config, "sin_edge", features={"ret_5m": 0.001})
+    assert "ret_5m" in row and "yes_bid_size" in row
+    assert db.log_kalshi_shadow([row]) == 1
+    assert len(db.client.calls) == 2
+    retry = db.client.calls[1][0]
+    assert set(retry) <= set(eng.SHADOW_BASE_COLUMNS) and "ret_5m" not in retry and retry["ticker"] == row["ticker"]

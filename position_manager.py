@@ -55,6 +55,22 @@ class PositionManager:
             try:
                 ticker = self.exchange.fetch_ticker(symbol)
                 current_price = ticker["last"]
+
+                # NUEVO (19/12/2026): extremos de precio desde la apertura, para calcular MFE/MAE al
+                # cerrar (cuánto llegó a ganar y a perder cada operación antes de cerrar: es lo que
+                # permite optimizar target y stop con datos). Solo se escribe en la base cuando un
+                # extremo cambia. Un fallo acá nunca debe impedir gestionar la posición.
+                try:
+                    if isinstance(trade, dict):
+                        hi = max(x for x in (trade.get("max_price"), entry, current_price) if x is not None)
+                        lo = min(x for x in (trade.get("min_price"), entry, current_price) if x is not None)
+                        if hi != trade.get("max_price") or lo != trade.get("min_price"):
+                            trade["max_price"], trade["min_price"] = hi, lo   # en memoria: los usa el cierre de abajo
+                            if hasattr(self.db, "update_trade_extremes"):
+                                self.db.update_trade_extremes(trade_id, hi, lo)
+                except Exception as e:
+                    log.warning(f"No se pudieron registrar los extremos de precio de {symbol}: {e}")
+
                 atr = self._get_atr_for_symbol(symbol)
                 
                 if not atr:

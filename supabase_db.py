@@ -429,7 +429,7 @@ class SupabaseDatabase:
     # close_trade_with_outcome de acá abajo).
     def add_open_trade(self, symbol, direction, entry_price, stop_price, target_price, position_size,
                         order_id=None, stop_distance=None, setup_type=None, confidence=None, score=None,
-                        decision_id=None, stake_dollars=None):
+                        decision_id=None, stake_dollars=None, btc_bias=None, btc_momentum=None):
         # RESTAURADO (17/09/2026): decision_id/stake_dollars se habían
         # agregado en 87675b9 y se perdieron en 1392ff3 (ver nota en
         # log_decision) -- app.py seguía (y sigue) llamando a este método
@@ -444,7 +444,13 @@ class SupabaseDatabase:
             # una violación de unicidad (23505, ver abajo) no matchea esos
             # marcadores y se re-lanza de inmediato, así que el manejo de
             # duplicados sigue funcionando igual.
-            _with_retry(lambda: self.client.table("open_trades").insert({
+            # NUEVO (19/12/2026): btc_bias/btc_momentum (régimen de BTC al entrar) y los extremos
+            # de precio (max_price/min_price, arrancan en la entrada) para medir MFE/MAE al
+            # cerrar. Si la migración de esas columnas aún no está aplicada se reintenta sin ellas:
+            # NUNCA debe fallar la apertura de una posición por un dato de auditoría.
+            extra = {"btc_bias": btc_bias, "btc_momentum": btc_momentum,
+                     "max_price": entry_price, "min_price": entry_price}
+            base = {
                 "symbol": symbol, "direction": direction, "entry_price": entry_price, "current_stop": stop_price,
                 "target_price": target_price, "position_size": position_size, "order_id": order_id,
                 "ts_opened": _now_iso(), "stop_distance": stop_distance,
@@ -458,7 +464,15 @@ class SupabaseDatabase:
                 # poder armar un historial reciente de Cripto igual al de
                 # los demás módulos, con el motivo de la decisión a mano.
                 "decision_id": decision_id, "stake_dollars": stake_dollars,
-            }).execute())
+            }
+            try:
+                _with_retry(lambda: self.client.table("open_trades").insert({**base, **extra}).execute())
+            except Exception as e1:
+                msg1 = str(e1).lower()
+                if ("column" in msg1 or "pgrst204" in msg1) and not ("duplicate" in msg1 or "23505" in msg1):
+                    _with_retry(lambda: self.client.table("open_trades").insert(base).execute())
+                else:
+                    raise
             return True
         except Exception as e:
             # FIX (auditoría 02/09/2026): uq_open_trades_symbol (schema.sql)
@@ -475,6 +489,18 @@ class SupabaseDatabase:
             if code == "23505" or "duplicate key" in str(e).lower() or "uq_open_trades_symbol" in str(e).lower():
                 return False
             raise
+
+    def update_trade_extremes(self, trade_id, max_price, min_price):
+        """NUEVO (19/12/2026): guarda los precios máximo y mínimo vistos desde la apertura (se llama
+        solo cuando uno de los dos cambia). Con eso se calcula MFE/MAE al cerrar."""
+        _with_retry(lambda: self.client.table("open_trades").update(
+            {"max_price": max_price, "min_price": min_price}).eq("id", trade_id).execute())
+
+    def count_crypto_entries_since(self, since_iso):
+        """NUEVO (19/12/2026): aperturas de cripto desde `since_iso` (posiciones abiertas + ya cerradas)."""
+        o = _with_retry(lambda: self.client.table("open_trades").select("id", count="exact").gte("ts_opened", since_iso).limit(1).execute())
+        c = _with_retry(lambda: self.client.table("closed_trades").select("id", count="exact").gte("ts_opened", since_iso).limit(1).execute())
+        return (o.count or 0) + (c.count or 0)
 
     def update_trade_stop(self, trade_id, new_stop_price, new_order_id=None):
         # 2026-09-12: llamado una vez POR POSICIÓN ABIERTA dentro del loop de
@@ -511,7 +537,7 @@ class SupabaseDatabase:
             sign = 1 if direction == "LONG" else -1
             pnl_dollars = (exit_price - entry) * position_size * sign
 
-        _with_retry(lambda: self.client.table("closed_trades").insert({
+        closed_row = ({
             "symbol": trade["symbol"], "direction": direction, "entry_price": entry, "exit_price": exit_price,
             "outcome": outcome, "r_multiple": r_multiple, "ts_opened": trade["ts_opened"], "ts_closed": _now_iso(),
             # AUDITORÍA (08/09/2026): copiados desde open_trades (get_open_trades
@@ -519,7 +545,30 @@ class SupabaseDatabase:
             "setup_type": trade.get("setup_type"), "confidence": trade.get("confidence"), "score": trade.get("score"),
             "decision_id": trade.get("decision_id"), "stake_dollars": trade.get("stake_dollars"),
             "pnl_dollars": round(pnl_dollars, 2) if pnl_dollars is not None else None,
-        }).execute())
+        })
+        # NUEVO (19/12/2026): MFE/MAE en R (cuánto llegó a ganar / a perder antes de cerrar, medido en
+        # múltiplos del riesgo inicial) y régimen de BTC al entrar. Los extremos vienen de los precios
+        # observados en cada revisión (cada ~5 min), así que subestiman levemente las puntas intravela.
+        mfe_r = mae_r = None
+        max_p, min_p = trade.get("max_price"), trade.get("min_price")
+        if stop_distance and max_p is not None and min_p is not None:
+            hi, lo = max(max_p, exit_price, entry), min(min_p, exit_price, entry)
+            if direction == "LONG":
+                mfe_r, mae_r = (hi - entry) / stop_distance, (entry - lo) / stop_distance
+            else:
+                mfe_r, mae_r = (entry - lo) / stop_distance, (hi - entry) / stop_distance
+        audit = {"mfe_r": round(mfe_r, 3) if mfe_r is not None else None,
+                 "mae_r": round(mae_r, 3) if mae_r is not None else None,
+                 "max_price": max_p, "min_price": min_p,
+                 "btc_bias": trade.get("btc_bias"), "btc_momentum": trade.get("btc_momentum")}
+        try:
+            _with_retry(lambda: self.client.table("closed_trades").insert({**closed_row, **audit}).execute())
+        except Exception as e1:
+            msg1 = str(e1).lower()
+            if "column" in msg1 or "pgrst204" in msg1:   # migración pendiente: se guarda sin los datos de auditoría
+                _with_retry(lambda: self.client.table("closed_trades").insert(closed_row).execute())
+            else:
+                raise
 
         # NUEVO: aplicar el P&L realizado al equity simulado. Sin esto, el
         # equity de modo papel se quedaba pegado en el pico histórico sin
@@ -608,11 +657,32 @@ class SupabaseDatabase:
         res = _with_retry(lambda: self.client.table("polymarket_signals").select("*").is_("outcome", "null").execute())
         return res.data or []
 
-    def resolve_polymarket_signal(self, signal_id, exit_price, outcome):
+    def resolve_polymarket_signal(self, signal_id, exit_price, outcome,
+                                  observed_exit_price=None, observed_exit_bid=None):
         # 2026-09-12: llamado una vez POR SEÑAL ABIERTA dentro del loop de
         # check_open_signals() (polymarket_track_results.py) -- mismo patrón
         # de riesgo que tumbó polymarket_cycle.
-        res = _with_retry(lambda: self.client.table("polymarket_signals").update({"outcome": outcome, "exit_price": exit_price, "ts_resolved": _now_iso()}).eq("id", signal_id).is_("outcome", "null").execute())
+        # NUEVO (19/12/2026): observed_exit_price / observed_exit_bid son el precio realmente
+        # observado al detectar el cruce (solo auditoría; el P&L sigue usando exit_price). Si la
+        # migración que agrega esas columnas aún no está aplicada, se reintenta sin ellas para
+        # que NUNCA se pierda la resolución por un dato de auditoría.
+        update = {"outcome": outcome, "exit_price": exit_price, "ts_resolved": _now_iso()}
+        extra = {}
+        if observed_exit_price is not None:
+            extra["observed_exit_price"] = round(float(observed_exit_price), 4)
+        if observed_exit_bid is not None:
+            extra["observed_exit_bid"] = round(float(observed_exit_bid), 4)
+
+        def run(payload):
+            return _with_retry(lambda: self.client.table("polymarket_signals").update(payload).eq("id", signal_id).is_("outcome", "null").execute())
+
+        try:
+            res = run({**update, **extra})
+        except Exception as e:
+            if extra and "observed_exit" in str(e):
+                res = run(update)
+            else:
+                raise
         return bool(res.data)
 
     def polymarket_stats_summary(self):
@@ -848,8 +918,22 @@ class SupabaseDatabase:
         """Inserta ignorando los (ticker, bucket) que ya existen. Devuelve cuántas filas se enviaron."""
         if not rows:
             return 0
-        _with_retry(lambda: self.client.table("kalshi_shadow").upsert(
-            rows, on_conflict="ticker,bucket", ignore_duplicates=True).execute())
+
+        def run(payload):
+            _with_retry(lambda: self.client.table("kalshi_shadow").upsert(
+                payload, on_conflict="ticker,bucket", ignore_duplicates=True).execute())
+
+        try:
+            run(rows)
+        except Exception as e:
+            # Si la migración de las columnas nuevas (variables del spot y del libro) aún no
+            # está aplicada, se guarda solo lo original: nunca se pierde la medición base.
+            msg = str(e).lower()
+            if "column" in msg or "pgrst204" in msg:
+                from kalshi_signal_engine import SHADOW_BASE_COLUMNS
+                run([{k: v for k, v in r.items() if k in SHADOW_BASE_COLUMNS} for r in rows])
+            else:
+                raise
         return len(rows)
 
     def mark_kalshi_shadow_traded(self, ticker, bucket):

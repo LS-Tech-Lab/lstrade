@@ -357,6 +357,18 @@ def compute_opportunity_score(signal, config):
     }
 
 
+# Margen del prefiltro temprano: el precio de Gamma es el ÚLTIMO PRECIO OPERADO y el ask
+# real suele diferir unos centavos; solo se descarta antes de pedir el libro lo que
+# está claramente por debajo del piso (la decisión final se toma con el ask real).
+EARLY_ENTRY_FLOOR_MARGIN = 0.03
+
+
+def entry_below_floor(entry, config, margin=0.0):
+    """True si `entry` queda por debajo del piso POLYMARKET_MIN_ENTRY_PRICE (menos `margin`)."""
+    floor = getattr(config, "POLYMARKET_MIN_ENTRY_PRICE", 0.0) or 0.0
+    return floor > 0 and entry is not None and entry < floor - margin
+
+
 def verify_entry_against_book(signal, snapshot, config):
     """Recalcula el trade_plan de una señal ya generada contra el book real
     (bids/asks reales de ESE token) en vez de dejarlo anclado al
@@ -398,6 +410,11 @@ def verify_entry_against_book(signal, snapshot, config):
     target_pct = (tp["target"] - old_entry) / old_entry
 
     real_entry = snapshot["best_ask"]
+    # NUEVO (19/12/2026): piso de precio de entrada sobre el ask REAL (ver
+    # Config.POLYMARKET_MIN_ENTRY_PRICE). Devuelve None = descartar, igual que la
+    # falta de liquidez, para que los dos orquestadores lo traten sin cambios.
+    if entry_below_floor(real_entry, config):
+        return None
     verified = dict(signal)
     verified["trade_plan"] = {
         "entry": round(real_entry, 3),

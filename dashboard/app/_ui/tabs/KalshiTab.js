@@ -198,6 +198,8 @@ export default function KalshiTab({ data }) {
           Opera en papel los mercados de Kalshi sobre BTC y ETH: ventanas de «¿sube en 15 minutos?» y precios al cierre por hora o por día.
           Estima la probabilidad con la volatilidad reciente y compra el lado (SÍ o NO) con ventaja después de la comisión de Kalshi.
           No envía órdenes ni usa dinero real. Arranca en $20 de capital simulado.
+          Desde el 19/12 la operación está en pausa por defecto: el módulo sigue midiendo (tarjetas de «modo sombra») y cierra las señales
+          abiertas, pero no abre señales nuevas mientras el modelo no le gane al mercado en esa medición. Si no ves señales nuevas, es por eso.
         </p>
       </div>
 

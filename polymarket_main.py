@@ -17,6 +17,8 @@ from polymarket_signal_engine import (
     detect_inefficiency,
     generate_polymarket_signal,
     verify_entry_against_book,
+    entry_below_floor,
+    EARLY_ENTRY_FLOOR_MARGIN,
 )
 from polymarket_state import PolymarketStateStore
 from telegram_notifier import TelegramNotifier
@@ -249,10 +251,15 @@ def run_polymarket_cycle(config, client, notifier, state_store, db=None, top_n=N
             if not token_id:
                 log.info(f"Señal sin token_id resuelto, se descarta: {signal['market']['question'][:60]}")
                 continue
+            # NUEVO (19/12/2026): prefiltro del piso de entrada ANTES de pedir el libro (ahorra
+            # una request). La decisión final se toma con el ask real en verify_entry_against_book.
+            if entry_below_floor(signal["trade_plan"]["entry"], config, EARLY_ENTRY_FLOOR_MARGIN):
+                log.info(f"Señal descartada: entry {signal['trade_plan']['entry']:.3f} bajo el piso de entrada: {signal['market']['question'][:60]}")
+                continue
             snap = client.fetch_order_book_snapshot(token_id)
             verified = verify_entry_against_book(signal, snap, config)
             if not verified:
-                log.info(f"Señal descartada tras verificar el book real (sin liquidez/book): {signal['market']['question'][:60]}")
+                log.info(f"Señal descartada tras verificar el book real (sin liquidez/book o entry bajo el piso): {signal['market']['question'][:60]}")
                 continue
             signal = verified
 
@@ -481,10 +488,14 @@ def run_polymarket_cycle_serverless(config, client, notifier, db, state_store,
             if not token_id or time_left() < 1.5:
                 log.info(f"Señal sin token_id o sin tiempo para verificar book, se descarta: {signal['market']['question'][:60]}")
                 continue
+            # NUEVO (19/12/2026): prefiltro del piso de entrada antes de pedir el libro.
+            if entry_below_floor(signal["trade_plan"]["entry"], config, EARLY_ENTRY_FLOOR_MARGIN):
+                log.info(f"Señal descartada: entry {signal['trade_plan']['entry']:.3f} bajo el piso de entrada: {signal['market']['question'][:60]}")
+                continue
             snap = client.fetch_order_book_snapshot(token_id, timeout=min(request_timeout, max(1.0, time_left() - 0.5)))
             verified = verify_entry_against_book(signal, snap, config)
             if not verified:
-                log.info(f"Señal descartada tras verificar el book real (sin liquidez/book): {signal['market']['question'][:60]}")
+                log.info(f"Señal descartada tras verificar el book real (sin liquidez/book o entry bajo el piso): {signal['market']['question'][:60]}")
                 continue
             signal = verified
 
