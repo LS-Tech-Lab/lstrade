@@ -227,3 +227,130 @@ def evaluate_market(market, series_ticker, spot, sigma_per_min, now, cfg, fee_mu
 def pick_best(candidates):
     """Mejor candidato por valor esperado neto (o None)."""
     return max(candidates, key=lambda c: c["ev_net"]) if candidates else None
+
+
+# ───────────────────────── modo sombra ─────────────────────────
+SHADOW_DECISIONS = ("traded", "candidato", "sin_edge", "spread")  # los demás descartes no tienen precio útil
+
+
+def shadow_row(market, series_ticker, spot, sigma_per_min, now, cfg, decision):
+    """Fila para kalshi_shadow de un mercado evaluado, o None si falta lo necesario
+    (libro incompleto, umbral ausente, fuera de la ventana de tiempo)."""
+    close = parse_ts(market.get("close_time"))
+    if close is None:
+        return None
+    minutes_left = (close - now).total_seconds() / 60.0
+    kind = classify_market(series_ticker)
+    lo, hi = (cfg.KALSHI_UP15M_MIN_MINUTES, cfg.KALSHI_UP15M_MAX_MINUTES) if kind == "up15m" \
+        else (cfg.KALSHI_LADDER_MIN_MINUTES, cfg.KALSHI_LADDER_MAX_MINUTES)
+    if not (lo <= minutes_left <= hi):
+        return None
+    floor_k, cap_k = _num(market.get("floor_strike")), _num(market.get("cap_strike"))
+    p_yes = prob_yes(market.get("strike_type"), floor_k, cap_k, spot, sigma_per_min, minutes_left,
+                     vol_mult=cfg.KALSHI_VOL_MULT)
+    yes_bid, yes_ask = parse_dollars(market.get("yes_bid_dollars")), parse_dollars(market.get("yes_ask_dollars"))
+    no_ask = parse_dollars(market.get("no_ask_dollars"))
+    if p_yes is None or yes_bid is None or yes_ask is None:
+        return None
+    step = 5.0 if kind == "up15m" else 15.0
+    return {
+        "ticker": market.get("ticker"), "bucket": int(minutes_left // step),
+        "event_ticker": market.get("event_ticker"), "series_ticker": series_ticker,
+        "asset": asset_of(series_ticker), "market_kind": kind, "strike_type": market.get("strike_type"),
+        "floor_strike": floor_k, "cap_strike": cap_k, "spot": spot, "sigma_per_min": sigma_per_min,
+        "minutes_left": round(minutes_left, 2), "model_prob_yes": round(p_yes, 4),
+        "yes_bid": yes_bid, "yes_ask": yes_ask, "no_ask": no_ask,
+        "mid": round((yes_bid + yes_ask) / 2.0, 4), "decision": decision, "close_time": close.isoformat(),
+    }
+
+
+def select_shadow_rows(rows, per_event=3):
+    """Por evento: los `per_event` más cercanos al 50% del mercado (donde hay más acción)
+    MÁS los `per_event` de mayor desacuerdo modelo-mercado (donde el bot opera) y todos
+    los que se operaron. Mantiene el volumen de la tabla acotado."""
+    by_event = {}
+    for r in rows:
+        by_event.setdefault(r["event_ticker"], []).append(r)
+    chosen = {}
+    for rs in by_event.values():
+        near = sorted(rs, key=lambda r: abs(r["mid"] - 0.5))[:per_event]
+        gap = sorted(rs, key=lambda r: abs(r["model_prob_yes"] - r["mid"]), reverse=True)[:per_event]
+        for r in near + gap + [r for r in rs if r["decision"] == "traded"]:
+            chosen[(r["ticker"], r["bucket"])] = r
+    return list(chosen.values())
+
+
+# ───────────────────────── mensajes de Telegram ─────────────────────────
+KIND_LABEL = {"up15m": "sube o baja en 15 min", "ladder": "precio al cierre"}
+
+
+def _fmt_level(x):
+    return f"{x:,.2f}" if x is not None and abs(x) < 10000 and x != int(x) else f"{x:,.0f}" if x is not None else "?"
+
+
+def describe_strike(row):
+    """Texto corto del umbral: 'BTC ≥ 44,509', 'ETH < 1,425' o 'BTC 44,000–44,500'."""
+    asset = row.get("asset") or ""
+    st, lo, hi = row.get("strike_type"), row.get("floor_strike"), row.get("cap_strike")
+    if st in ("less", "less_or_equal") and hi is not None:
+        return f"{asset} < {_fmt_level(hi)}"
+    if st == "between" and lo is not None and hi is not None:
+        return f"{asset} {_fmt_level(lo)}–{_fmt_level(hi)}"
+    if lo is not None:
+        return f"{asset} ≥ {_fmt_level(lo)}"
+    return asset or "?"
+
+
+def describe_bet(row):
+    """A qué se apuesta, en claro: comprar "NO" sobre "ETH ≥ 1,425" es apostar a que cierra por debajo."""
+    st, yes = row.get("strike_type"), row.get("direction") == "YES"
+    asset = row.get("asset") or "el activo"
+    if st in ("less", "less_or_equal"):
+        above = not yes
+    elif st == "between":
+        return f"que {asset} cierre {'dentro' if yes else 'fuera'} del rango"
+    else:
+        above = yes
+    return f"que {asset} cierre {'por encima' if above else 'por debajo'} del umbral"
+
+
+def build_signal_message(c, cfg):
+    """Aviso de señal nueva (mismo estilo que MLB/Polymarket: decisión primero, números
+    en líneas cortas, link al final)."""
+    side = "SÍ" if c["direction"] == "YES" else "NO"
+    close = parse_ts(c.get("close_time"))
+    close_txt = f" ({close.strftime('%H:%M')} UTC)" if close else ""
+    lines = [
+        f"🪙 *KALSHI (simulado)* — {c.get('asset') or ''} · {KIND_LABEL.get(c.get('market_kind'), '')}",
+        "",
+        f"🟢 *SEÑAL: COMPRAR \"{side}\"* — {describe_strike(c)}",
+        f"   Apuesta: {describe_bet(c)}",
+        "",
+        f"   Mi prob: {c['my_prob'] * 100:.0f}%  ·  Ask: {c['market_price'] * 100:.0f}¢ (+{c['fee_per_contract'] * 100:.1f}¢ comisión)",
+        f"   EV neto: {c['ev_net'] * 100:+.1f}¢ por contrato",
+        f"   Tamaño: simulado, riesgo fijo (mínimo ${cfg.KALSHI_MIN_STAKE_USD:.2f})",
+        f"   {c.get('asset') or 'Spot'}: ${c['spot']:,.0f}  ·  vol {c['sigma_per_min'] * 100:.2f}%/min",
+        f"   Vence en {c['minutes_left']:.0f} min{close_txt}",
+        "",
+        f"🔗 [Ver en Kalshi](https://kalshi.com/markets/{str(c.get('series_ticker', '')).lower()})",
+    ]
+    return "\n".join(lines)
+
+
+def build_result_message(sig, outcome, new_equity=None):
+    """Aviso de señal resuelta (estilo de las 'Señal ... resuelta' de Polymarket)."""
+    side = "SÍ" if sig.get("direction") == "YES" else "NO"
+    won = outcome == "win"
+    eff = sig.get("eff_price") or 0
+    ret = ((1 - eff) / eff * 100) if (won and eff > 0) else -100.0
+    lines = [
+        f"{'✅' if won else '🛑'} *Señal Kalshi resuelta* — {describe_strike(sig)}",
+        "",
+        f"Lado: {side} ({'ganó' if won else 'perdió'})",
+        f"💰 Entrada: ${eff:.3f} (con comisión)"
+        + (f" → cierre oficial: {sig['expiration_value']}" if sig.get("expiration_value") else ""),
+        f"{'📈 Ganaste' if won else '📉 Perdiste'} {abs(ret):.0f}% por dólar apostado",
+    ]
+    if new_equity is not None:
+        lines.append(f"💼 Equity simulado Kalshi: ${new_equity:,.2f}")
+    return "\n".join(lines)

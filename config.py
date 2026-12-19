@@ -768,6 +768,18 @@ class Config:
     # señal, demasiado para un módulo que opera muchas veces al día).
     KALSHI_MIN_STAKE_USD = _float("KALSHI_MIN_STAKE_USD", 0.25)
     # Alerta por Telegram si el precio spot o la API de Kalshi fallan N ciclos seguidos.
+    # Avisos por Telegram como los demás módulos: una al abrir cada señal y otra al
+    # resolverse. Con ~10 señales por hora conviene poder silenciar una de las dos.
+    KALSHI_NOTIFY_SIGNALS = _bool("KALSHI_NOTIFY_SIGNALS", True)
+    KALSHI_NOTIFY_RESOLUTIONS = _bool("KALSHI_NOTIFY_RESOLUTIONS", True)
+    # Modo sombra: registra modelo y precio de los mercados EVALUADOS (no solo los
+    # operados) para medir si el modelo le gana al mercado sin sesgo de selección.
+    # Por evento se guardan los más cercanos al 50% y los de mayor desacuerdo con el
+    # mercado; una fila por (ticker, tramo de tiempo). Ver tabla kalshi_shadow.
+    KALSHI_SHADOW_ENABLED = _bool("KALSHI_SHADOW_ENABLED", True)
+    KALSHI_SHADOW_PER_EVENT = _int("KALSHI_SHADOW_PER_EVENT", 3)
+    KALSHI_SHADOW_RETENTION_DAYS = _int("KALSHI_SHADOW_RETENTION_DAYS", 14)
+    KALSHI_SHADOW_RESOLVE_PER_RUN = _int("KALSHI_SHADOW_RESOLVE_PER_RUN", 30)
     KALSHI_FEED_ALERT_STREAK = _int("KALSHI_FEED_ALERT_STREAK", 5)
     KALSHI_FEED_ALERT_INTERVAL_SECONDS = _int("KALSHI_FEED_ALERT_INTERVAL_SECONDS", 24 * 3600)
 

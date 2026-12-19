@@ -16,7 +16,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from kalshi_signal_engine import (
-    asset_of, evaluate_market, parse_ts, pick_best, realized_sigma_per_min,
+    asset_of, build_result_message, build_signal_message, evaluate_market, parse_ts,
+    realized_sigma_per_min, select_shadow_rows, shadow_row,
 )
 
 log = logging.getLogger(__name__)
@@ -73,7 +74,7 @@ def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
         open_by_event[sig.get("event_ticker")] = open_by_event.get(sig.get("event_ticker"), 0) + 1
 
     market_data = {}  # asset -> (spot, sigma) | None
-    candidates, per_series, problems = [], {}, []
+    candidates, per_series, problems, shadow_all = [], {}, [], []
     for series in config.KALSHI_SERIES:
         asset = asset_of(series)
         if asset is None:
@@ -116,6 +117,13 @@ def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
                 found += 1
             else:
                 reasons[why] = reasons.get(why, 0) + 1
+            if config.KALSHI_SHADOW_ENABLED and (cand or why in ("sin_edge", "spread")):
+                try:
+                    srow = shadow_row(m, series, spot_px, sigma, now, config, "candidato" if cand else why)
+                except Exception:
+                    srow = None
+                if srow:
+                    shadow_all.append(srow)
         per_series[series] = {"markets": len(markets), "candidates": found, "discarded": reasons}
 
     # Una sola apuesta por evento (una escalera son strikes casi idénticos): el mejor
@@ -128,7 +136,7 @@ def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
         if cur is None or c["ev_net"] > cur["ev_net"]:
             by_event[c["event_ticker"]] = c
 
-    new_signals = []
+    new_signals, traded_tickers = [], set()
     for c in sorted(by_event.values(), key=lambda x: x["ev_net"], reverse=True):
         if slots <= 0:
             break
@@ -146,16 +154,38 @@ def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
         if saved:
             new_signals.append({"ticker": c["ticker"], "side": c["direction"], "ev_net": c["ev_net"]})
             slots -= 1
+            traded_tickers.add(c["ticker"])
+            if notifier is not None and getattr(notifier, "enabled", False) and config.KALSHI_NOTIFY_SIGNALS:
+                try:
+                    notifier.send_message(build_signal_message(c, config))
+                except Exception as e:  # un aviso fallido nunca debe frenar el ciclo
+                    log.warning(f"Kalshi: no se pudo enviar el aviso de señal: {e}")
+
+    shadow_logged = 0
+    if config.KALSHI_SHADOW_ENABLED and shadow_all:
+        try:
+            for r in shadow_all:
+                if r["ticker"] in traded_tickers:
+                    r["decision"] = "traded"
+                elif r["decision"] == "candidato":
+                    r["decision"] = "candidato_no_operado"
+            chosen = select_shadow_rows(shadow_all, config.KALSHI_SHADOW_PER_EVENT)
+            shadow_logged = db.log_kalshi_shadow(chosen)
+            for r in chosen:
+                if r["decision"] == "traded":
+                    db.mark_kalshi_shadow_traded(r["ticker"], r["bucket"])
+        except Exception as e:  # la sombra es medición: nunca debe tumbar el ciclo
+            log.warning(f"Kalshi: no se pudo registrar la sombra: {e}")
 
     # Sano si al menos una serie obtuvo precio spot Y respuesta de Kalshi (aunque no
     # haya mercados que operar: "sin edge" no es una falla del feed).
     feed_ok = any("error" not in v for v in per_series.values())
     health = _feed_health(db, notifier, config, feed_ok, "; ".join(problems))
     return {"status": "ok", "new_signals": new_signals, "open_before": len(open_signals),
-            "series": per_series, "feed": health, "problems": problems}
+            "series": per_series, "feed": health, "problems": problems, "shadow_logged": shadow_logged}
 
 
-def run_kalshi_resolve(config, db, client, now=None):
+def run_kalshi_resolve(config, db, client, notifier=None, now=None):
     if not config.KALSHI_ENABLED:
         return {"status": "disabled"}
     from risk_manager import module_drawdown_mult  # import perezoso: evita ciclos y mantiene liviano el test
@@ -179,9 +209,10 @@ def run_kalshi_resolve(config, db, client, now=None):
             outcome = "win" if (result == "yes") == bought_yes else "loss"
             if not db.resolve_kalshi_signal(sig["id"], outcome, expiration_value=market.get("expiration_value")):
                 continue  # otro resolutor ya la cerró
+            new_equity = None
             try:
                 dd_mult = module_drawdown_mult(config, db, MODULE)
-                db.apply_binary_signal_pnl(
+                new_equity = db.apply_binary_signal_pnl(
                     MODULE, sig["my_prob"], sig["eff_price"], outcome,
                     signal_id=sig["id"], signal_table="kalshi_signals",
                     drawdown_mult=dd_mult, min_stake_usd=config.KALSHI_MIN_STAKE_USD,
@@ -189,9 +220,54 @@ def run_kalshi_resolve(config, db, client, now=None):
             except Exception as e:  # igual que _safe_apply_pnl: el resultado ya quedó guardado
                 log.error(f"Kalshi: no se pudo aplicar el P&L de la señal {sig['id']}: {e}")
             resolved.append({"ticker": sig["ticker"], "outcome": outcome})
+            if notifier is not None and getattr(notifier, "enabled", False) and config.KALSHI_NOTIFY_RESOLUTIONS:
+                try:
+                    notifier.send_message(build_result_message(
+                        dict(sig, expiration_value=market.get("expiration_value")), outcome, new_equity))
+                except Exception as e:
+                    log.warning(f"Kalshi: no se pudo enviar el aviso de resultado: {e}")
         elif now - close > VOID_AFTER:
             if db.resolve_kalshi_signal(sig["id"], "void"):
                 resolved.append({"ticker": sig["ticker"], "outcome": "void"})
         else:
             still_open += 1  # todavía sin liquidar (puede tardar horas)
-    return {"status": "ok", "resolved": resolved, "still_open": still_open, "request_errors": errors}
+    shadow_resolved = _resolve_shadow(config, db, client, now)
+    return {"status": "ok", "resolved": resolved, "still_open": still_open, "request_errors": errors,
+            "shadow_resolved": shadow_resolved}
+
+
+SHADOW_TIME_BUDGET_SECONDS = 22     # la función de Vercel dura 45 s: se deja margen
+SHADOW_PRUNE_EVERY_SECONDS = 6 * 3600
+
+
+def _resolve_shadow(config, db, client, now):
+    """Pone el resultado oficial (yes/no) a las filas de sombra de mercados ya liquidados
+    y, de vez en cuando, borra las más viejas que la retención. Nunca lanza."""
+    if not config.KALSHI_SHADOW_ENABLED:
+        return 0
+    done = 0
+    try:
+        started = time.time()
+        pending = db.get_unresolved_kalshi_shadow(
+            (now - timedelta(minutes=1)).isoformat(), limit=config.KALSHI_SHADOW_RESOLVE_PER_RUN)
+        for item in pending:
+            if time.time() - started > SHADOW_TIME_BUDGET_SECONDS:
+                break
+            market = client.get_market(item["ticker"])
+            if market is None:
+                continue
+            result = (market or {}).get("result")
+            if result in ("yes", "no"):
+                db.set_kalshi_shadow_result(item["ticker"], result, market.get("expiration_value"))
+                done += 1
+            else:
+                close = parse_ts(item.get("close_time"))
+                if close is not None and now - close > VOID_AFTER:
+                    db.set_kalshi_shadow_result(item["ticker"], "void")  # no cuenta en el resumen
+        last = float(db.get_state("kalshi_shadow_pruned_ts", "0") or 0)
+        if time.time() - last > SHADOW_PRUNE_EVERY_SECONDS:
+            db.prune_kalshi_shadow(config.KALSHI_SHADOW_RETENTION_DAYS)
+            db.set_state("kalshi_shadow_pruned_ts", str(time.time()))
+    except Exception as e:
+        log.warning(f"Kalshi: no se pudo resolver/limpiar la sombra: {e}")
+    return done

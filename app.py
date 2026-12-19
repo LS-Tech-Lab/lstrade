@@ -755,7 +755,7 @@ def run_kalshi_cycle_job():
 def run_kalshi_resolve_job():
     config = Config
     db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
-    return _kalshi_resolve_impl(config, db, KalshiClient(config))
+    return _kalshi_resolve_impl(config, db, KalshiClient(config), notifier=TelegramNotifier(config))
 
 async def _kalshi_endpoint(request: Request, job):
     expected = os.environ.get("CRON_SECRET")

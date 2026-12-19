@@ -843,6 +843,45 @@ class SupabaseDatabase:
         res = _with_retry(lambda: self.client.table("kalshi_signals").update(update).eq("id", signal_id).is_("outcome", "null").execute())
         return bool(res.data)
 
+    # ── Kalshi: modo sombra (tabla kalshi_shadow) ──
+    def log_kalshi_shadow(self, rows):
+        """Inserta ignorando los (ticker, bucket) que ya existen. Devuelve cuántas filas se enviaron."""
+        if not rows:
+            return 0
+        _with_retry(lambda: self.client.table("kalshi_shadow").upsert(
+            rows, on_conflict="ticker,bucket", ignore_duplicates=True).execute())
+        return len(rows)
+
+    def mark_kalshi_shadow_traded(self, ticker, bucket):
+        """La fila de sombra de ese tramo puede haberse guardado antes de operar: se corrige."""
+        _with_retry(lambda: self.client.table("kalshi_shadow").update({"decision": "traded"})
+                    .eq("ticker", ticker).eq("bucket", bucket).execute())
+
+    def get_unresolved_kalshi_shadow(self, before_iso, limit=30):
+        """Tickers distintos (con su close_time) ya vencidos y sin resultado, los más viejos primero."""
+        res = _with_retry(lambda: self.client.table("kalshi_shadow").select("ticker,close_time")
+                          .is_("result", "null").lt("close_time", before_iso)
+                          .order("close_time").limit(max(limit * 15, 100)).execute())
+        seen, out = set(), []
+        for r in res.data or []:
+            if r["ticker"] not in seen:
+                seen.add(r["ticker"])
+                out.append(r)
+            if len(out) >= limit:
+                break
+        return out
+
+    def set_kalshi_shadow_result(self, ticker, result, expiration_value=None):
+        update = {"result": result, "ts_resolved": _now_iso()}
+        if expiration_value is not None:
+            update["expiration_value"] = str(expiration_value)
+        _with_retry(lambda: self.client.table("kalshi_shadow").update(update)
+                    .eq("ticker", ticker).is_("result", "null").execute())
+
+    def prune_kalshi_shadow(self, days):
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        _with_retry(lambda: self.client.table("kalshi_shadow").delete().lt("ts_logged", cutoff).execute())
+
     def get_open_mlb_signals(self):
         res = _with_retry(lambda: self.client.table("mlb_signals").select("*").is_("outcome", "null").execute())
         return res.data or []

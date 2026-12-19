@@ -457,3 +457,77 @@ alter table kalshi_signals enable row level security;
 insert into equity_history (ts, equity, module)
 select now(), 20, 'kalshi'
 where not exists (select 1 from equity_history where module = 'kalshi');
+
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Migración aplicada en Supabase: add_kalshi_shadow.
+-- ─────────────────────────────────────────────────────────────────────
+-- NUEVO (18/12/2026): modo sombra de Kalshi. Registra el modelo y el precio de los
+-- mercados EVALUADOS (no solo los operados) para medir si el modelo le gana al mercado
+-- sin el sesgo de selección de kalshi_signals. Una fila por (ticker, bucket de tiempo).
+create table if not exists kalshi_shadow (
+    id bigserial primary key,
+    ticker text not null,
+    bucket integer not null,          -- floor(minutos_restantes / 5 (15M) | 15 (escalera))
+    event_ticker text,
+    series_ticker text,
+    asset text,
+    market_kind text,                 -- up15m | ladder
+    strike_type text,
+    floor_strike double precision,
+    cap_strike double precision,
+    spot double precision,
+    sigma_per_min double precision,
+    minutes_left double precision,
+    model_prob_yes double precision not null,   -- modelo puro, sin encoger hacia el mercado
+    yes_bid double precision,
+    yes_ask double precision,
+    no_ask double precision,
+    mid double precision,
+    decision text,                    -- traded | motivo de descarte (sin_edge, spread, ...)
+    close_time timestamptz,
+    ts_logged timestamptz not null default now(),
+    result text,                      -- yes | no (cuando Kalshi liquida)
+    expiration_value text,
+    ts_resolved timestamptz
+);
+create unique index if not exists kalshi_shadow_ticker_bucket_key on kalshi_shadow (ticker, bucket);
+create index if not exists kalshi_shadow_unresolved_idx on kalshi_shadow (close_time) where result is null;
+create index if not exists kalshi_shadow_logged_idx on kalshi_shadow (ts_logged);
+alter table kalshi_shadow enable row level security;
+
+-- Resumen de calibración para el dashboard: Brier del modelo vs. el mercado (punto medio)
+-- vs. la mezcla que usa el bot, desacuerdos modelo-mercado y buckets de probabilidad.
+-- Las filas del mismo ticker están correlacionadas: "tickers" es el tamaño de muestra real.
+create or replace function kalshi_shadow_summary(p_days integer default 14, p_weight double precision default 0.6)
+returns jsonb language sql stable as $fn$
+with r as (
+  select *, case when result = 'yes' then 1.0 else 0.0 end as y,
+         p_weight * model_prob_yes + (1 - p_weight) * mid as blend,
+         model_prob_yes - mid as gap
+  from kalshi_shadow
+  where result in ('yes','no') and mid is not null
+    and ts_logged >= now() - make_interval(days => p_days)
+)
+select jsonb_build_object(
+  'total', (select jsonb_build_object('n', count(*), 'tickers', count(distinct ticker),
+              'brier_model', avg(power(model_prob_yes - y, 2)), 'brier_market', avg(power(mid - y, 2)),
+              'brier_blend', avg(power(blend - y, 2)), 'freq_yes', avg(y)) from r),
+  'by_kind', (select coalesce(jsonb_agg(to_jsonb(k) order by k.market_kind), '[]'::jsonb) from (
+      select market_kind, count(*) as n, count(distinct ticker) as tickers,
+             avg(power(model_prob_yes - y, 2)) as brier_model, avg(power(mid - y, 2)) as brier_market,
+             avg(power(blend - y, 2)) as brier_blend
+      from r group by market_kind) k),
+  'disagreement', (select coalesce(jsonb_agg(to_jsonb(d) order by d.ord), '[]'::jsonb) from (
+      select case when gap >= 0.08 then 1 when gap <= -0.08 then 3 else 2 end as ord,
+             case when gap >= 0.08 then 'modelo > mercado (≥8 pts)'
+                  when gap <= -0.08 then 'modelo < mercado (≥8 pts)' else 'de acuerdo (<8 pts)' end as grupo,
+             count(*) as n, count(distinct ticker) as tickers, avg(model_prob_yes) as avg_model,
+             avg(mid) as avg_market, avg(y) as freq_yes
+      from r group by 1, 2) d),
+  'buckets', (select coalesce(jsonb_agg(to_jsonb(b) order by b.bucket), '[]'::jsonb) from (
+      select least(floor(model_prob_yes * 10), 9)::int as bucket, count(*) as n,
+             avg(model_prob_yes) as avg_model, avg(mid) as avg_market, avg(y) as freq_yes
+      from r group by 1) b)
+);
+$fn$;

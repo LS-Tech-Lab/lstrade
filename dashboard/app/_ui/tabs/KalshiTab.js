@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { shadowBucketsForCard, shadowVerdict, whoWasRight } from "../../../lib/kalshiShadow.mjs";
 import { CalibrationCard, EquityCard, PerformanceCard, RowCarousel, RowField, WindowSelect, WithIcons, formatDateTime, formatMoney, formatPnlDollars, parseTs } from "../shared";
 
 // NUEVO (17/12/2026, pedido del usuario): pestaña del módulo Kalshi (cripto, SIMULADO).
@@ -115,6 +116,73 @@ function KalshiBreakdown({ rows }) {
   );
 }
 
+
+const WHO_LABEL = { modelo: "El modelo", mercado: "El mercado", empate: "Empate", "—": "—" };
+const pct = (v) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
+const brier = (v) => (v === null || v === undefined ? "—" : v.toFixed(4));
+
+// Modo sombra: compara modelo y mercado sobre TODOS los mercados evaluados, no solo los
+// operados. Es la medición sin sesgo de selección que dice si hay algo que mejorar.
+function ShadowCard({ shadow }) {
+  const total = shadow && shadow.total;
+  const verdict = shadowVerdict(total);
+  const groups = (shadow && shadow.disagreement) || [];
+  return (
+    <>
+      <div className="card">
+        <h2>Modelo vs. mercado (modo sombra)</h2>
+        <p className="card-subtitle">
+          Mide el modelo contra el precio de Kalshi en todos los mercados que evalúa, también los que no compra.
+          Menor error (Brier) es mejor. Cubre los últimos 14 días.
+        </p>
+        <p className={verdict.code === "modelo" ? "ok" : verdict.code === "mercado" ? "fail" : ""} style={{ fontWeight: 700 }}>{verdict.text}</p>
+        {total && total.tickers > 0 && (
+          <RowCarousel
+            items={[{ id: "total", ...total }, ...((shadow.by_kind || []).map((k) => ({ id: k.market_kind, ...k })))]}
+            keyExtractor={(r) => r.id}
+            emptyMessage=""
+            renderFields={(r) => (
+              <>
+                <RowField label="Grupo" value={r.id === "total" ? "Todos" : (KIND_LABEL[r.market_kind] || r.market_kind)} />
+                <RowField label="Mercados" value={`${r.tickers} (${r.n} registros)`} />
+                <RowField label="Error del modelo" value={brier(r.brier_model)} />
+                <RowField label="Error del mercado" value={brier(r.brier_market)} />
+                <RowField label="Error de la mezcla del bot" value={brier(r.brier_blend)} />
+              </>
+            )}
+          />
+        )}
+      </div>
+      <div className="card">
+        <h2>Cuando el modelo y el mercado discrepan</h2>
+        <p className="card-subtitle">
+          Si el modelo vale la pena, cuando cree algo distinto al mercado la frecuencia real debería acercarse a lo que dijo el modelo.
+          Si se acerca al mercado, esas discrepancias son ruido del modelo, y es lo que el bot está comprando.
+        </p>
+        <RowCarousel
+          items={groups}
+          keyExtractor={(g) => g.grupo}
+          emptyMessage="Todavía no hay mercados resueltos en la sombra."
+          renderFields={(g) => (
+            <>
+              <RowField label="Grupo" value={g.grupo} />
+              <RowField label="Mercados" value={g.tickers} />
+              <RowField label="Dijo el modelo" value={pct(g.avg_model)} />
+              <RowField label="Dijo el mercado" value={pct(g.avg_market)} />
+              <RowField label="Pasó de verdad (SÍ)" value={pct(g.freq_yes)} />
+              <RowField label="Tuvo razón" value={WHO_LABEL[whoWasRight(g)]} tone={whoWasRight(g) === "modelo" ? "ok" : whoWasRight(g) === "mercado" ? "fail" : ""} />
+            </>
+          )}
+        />
+      </div>
+      <CalibrationCard title="Calibración del modelo — todos los mercados"
+        subtitle="Probabilidad de SÍ que calculó el modelo (sin mezclar con el mercado) frente a cuántas veces fue SÍ de verdad."
+        emptyMessage="Todavía no hay mercados resueltos en la sombra."
+        calibration={{ n: total ? total.n : 0, buckets: shadowBucketsForCard(shadow && shadow.buckets) }} />
+    </>
+  );
+}
+
 export default function KalshiTab({ data }) {
   const [selectedWindow, setSelectedWindow] = useState("historico");
   const byWindow = data.kalshi_by_window || [];
@@ -146,6 +214,8 @@ export default function KalshiTab({ data }) {
       <EquityCard title="Equity — Kalshi"
         subtitle="Evolución del capital simulado de este módulo (arranca en $20)."
         points={data.equity_kalshi} />
+
+      <ShadowCard shadow={data.kalshi_shadow} />
 
       <div className="card">
         <h2>Desglose por tipo, lado y activo</h2>

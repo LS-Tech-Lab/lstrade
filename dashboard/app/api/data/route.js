@@ -777,6 +777,7 @@ async function buildPayload() {
       kalshiOpenRes,
       kalshiResolvedRes,
       equityKalshiRes,
+      kalshiShadowRes,
     ] = await Promise.all([
       // FIX (15/09/2026, pedido del usuario): antes esto traía las últimas
       // 200 filas CRUDAS (un snapshot cada ~10min, haya habido trade o no)
@@ -852,6 +853,9 @@ async function buildPayload() {
       supabase.from("kalshi_signals").select("*").is("outcome", null).order("ts_signaled", { ascending: false }).limit(OPEN_ROWS_LIMIT),
       cached("kalshi_resolved", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.from("kalshi_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT)),
       cached("equity_kalshi", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "kalshi", p_since: KALSHI_EQUITY_SINCE }), EQUITY_ROWS_LIMIT)),
+      // Modo sombra: Brier del modelo vs. el mercado sobre TODOS los mercados evaluados
+      // (función SQL kalshi_shadow_summary; p_weight = KALSHI_MODEL_WEIGHT del bot).
+      cached("kalshi_shadow", TTL_HISTORY_MS, () => supabase.rpc("kalshi_shadow_summary", { p_days: 14, p_weight: 0.6 })),
     ]);
 
     // FIX: antes un fallo puntual en cualquiera de estas 4 (equity_history,
@@ -869,6 +873,7 @@ async function buildPayload() {
       equity_kalshi: equityKalshiRes,
       kalshi_open: kalshiOpenRes,
       kalshi_resolved: kalshiResolvedRes,
+      kalshi_shadow: kalshiShadowRes,
       crypto_drawdown_peak: cryptoDrawdownPeakRes,
       decisions: decisionsRes,
       bot_state: stateRes,
@@ -1020,6 +1025,7 @@ async function buildPayload() {
       // realizado (ver lib/kalshiStats.mjs); kalshi_breakdown separa por tipo de
       // mercado, lado y activo para ver dónde está el edge, si existe.
       kalshi_open: kalshiOpenRes.error ? [] : (kalshiOpenRes.data || []),
+      kalshi_shadow: kalshiShadowRes.error ? null : (kalshiShadowRes.data || null),
       kalshi_resolved: kalshiResolved.slice(0, 20),
       kalshi_stats: kalshiResolvedRes.error ? computeKalshiStats([]) : computeKalshiStats(kalshiResolved),
       kalshi_calibration: kalshiResolvedRes.error ? { n: 0, buckets: [] } : computeKalshiCalibration(kalshiResolved),

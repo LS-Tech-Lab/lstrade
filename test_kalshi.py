@@ -415,3 +415,171 @@ def test_string_strikes_are_accepted_and_malformed_market_does_not_break_cycle(c
     out = cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXBTC15M": [bad, mk_market()]}), FakeSpot(), now=NOW)
     assert out["status"] == "ok" and [r["ticker"] for r in db.inserted] == ["KXBTC15M-26DEC171815-15"]
     assert out["series"]["KXBTC15M"]["discarded"].get("error_de_datos") == 1 or out["series"]["KXBTC15M"]["discarded"].get("libro_incompleto") == 1
+
+
+# ───────────────────── modo sombra y avisos de Telegram ─────────────────────
+class ShadowDB(FakeDB):
+    def __init__(self, open_signals=None, unresolved=None):
+        super().__init__(open_signals)
+        self.shadow_logged, self.traded_marks, self.shadow_results, self.pruned = [], [], [], []
+        self.unresolved = list(unresolved or [])
+
+    def log_kalshi_shadow(self, rows):
+        self.shadow_logged.extend(rows)
+        return len(rows)
+
+    def mark_kalshi_shadow_traded(self, ticker, bucket):
+        self.traded_marks.append((ticker, bucket))
+
+    def get_unresolved_kalshi_shadow(self, before_iso, limit=30):
+        return self.unresolved[:limit]
+
+    def set_kalshi_shadow_result(self, ticker, result, expiration_value=None):
+        self.shadow_results.append((ticker, result, expiration_value))
+
+    def prune_kalshi_shadow(self, days):
+        self.pruned.append(days)
+
+
+def test_shadow_row_fields_bucket_and_limits():
+    r = eng.shadow_row(mk_market(), "KXBTC15M", 60060.0, 0.0005, NOW, Config, "sin_edge")
+    assert r["ticker"] == "KXBTC15M-26DEC171815-15" and r["bucket"] == 1       # 8 min // 5
+    assert r["mid"] == pytest.approx(0.56) and r["decision"] == "sin_edge" and 0.7 < r["model_prob_yes"] < 0.76
+    ladder = mk_market(close_time=(NOW + timedelta(minutes=50)).isoformat().replace("+00:00", "Z"))
+    assert eng.shadow_row(ladder, "KXBTCD", 60060.0, 0.0005, NOW, Config, "x")["bucket"] == 3   # 50 // 15
+    assert eng.shadow_row(mk_market(close_time=(NOW + timedelta(minutes=1)).isoformat()), "KXBTC15M", 60060.0, 0.0005, NOW, Config, "x") is None
+    assert eng.shadow_row(mk_market(yes_bid_dollars=""), "KXBTC15M", 60060.0, 0.0005, NOW, Config, "x") is None
+    assert eng.shadow_row(mk_market(floor_strike=None), "KXBTC15M", 60060.0, 0.0005, NOW, Config, "x") is None
+
+
+def test_select_shadow_rows_bounds_volume_and_keeps_traded():
+    rows = []
+    for i in range(10):   # 10 strikes de un mismo evento
+        rows.append({"ticker": f"T{i}", "bucket": 0, "event_ticker": "E", "mid": 0.05 + i * 0.1,
+                     "model_prob_yes": 0.05 + i * 0.1 + (0.2 if i == 0 else 0.0), "decision": "sin_edge"})
+    rows[9]["decision"] = "traded"
+    out = eng.select_shadow_rows(rows, per_event=2)
+    tickers = {r["ticker"] for r in out}
+    assert {"T4", "T5"} <= tickers                     # los más cercanos al 50%
+    assert "T0" in tickers                             # el de mayor desacuerdo (modelo +20 pts)
+    assert "T9" in tickers                             # el operado se conserva siempre
+    assert len(out) <= 2 + 2 + 1
+
+
+def test_cycle_logs_shadow_for_traded_and_not_traded(cfg):
+    traded = mk_market()
+    quiet = mk_market(ticker="KXBTC15M-26DEC171830-15", event_ticker="KXBTC15M-26DEC171830",
+                      yes_bid_dollars="0.7200", yes_ask_dollars="0.7400", no_ask_dollars="0.2900")  # sin edge
+    db = ShadowDB()
+    out = cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXBTC15M": [traded, quiet]}), FakeSpot(), now=NOW)
+    by_ticker = {r["ticker"]: r for r in db.shadow_logged}
+    assert by_ticker["KXBTC15M-26DEC171815-15"]["decision"] == "traded"
+    assert by_ticker["KXBTC15M-26DEC171830-15"]["decision"] == "sin_edge"      # también se mide lo que NO se opera
+    assert db.traded_marks == [("KXBTC15M-26DEC171815-15", by_ticker["KXBTC15M-26DEC171815-15"]["bucket"])]
+    assert out["shadow_logged"] == 2
+
+
+def test_shadow_disabled_and_shadow_failure_never_break_the_cycle(cfg, monkeypatch):
+    monkeypatch.setattr(Config, "KALSHI_SHADOW_ENABLED", False)
+    db = ShadowDB()
+    cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXBTC15M": [mk_market()]}), FakeSpot(), now=NOW)
+    assert db.shadow_logged == [] and len(db.inserted) == 1
+    monkeypatch.setattr(Config, "KALSHI_SHADOW_ENABLED", True)
+    db2 = ShadowDB()
+
+    def boom(rows):
+        raise RuntimeError("tabla caída")
+    db2.log_kalshi_shadow = boom
+    out = cyc.run_kalshi_cycle(cfg, db2, FakeClient({"KXBTC15M": [mk_market()]}), FakeSpot(), now=NOW)
+    assert out["status"] == "ok" and len(db2.inserted) == 1 and out["shadow_logged"] == 0
+
+
+def test_signal_message_content_and_telegram_flag(cfg, monkeypatch):
+    db, n = ShadowDB(), FakeNotifier()
+    cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXBTC15M": [mk_market()]}), FakeSpot(), notifier=n, now=NOW)
+    assert len(n.sent) == 1
+    msg = n.sent[0]
+    assert 'COMPRAR "SÍ"' in msg and "BTC ≥ 60,000" in msg and "KALSHI (simulado)" in msg
+    assert "Mi prob:" in msg and "EV neto:" in msg and "https://kalshi.com/markets/kxbtc15m" in msg
+    monkeypatch.setattr(Config, "KALSHI_NOTIFY_SIGNALS", False)
+    n2 = FakeNotifier()
+    cyc.run_kalshi_cycle(cfg, ShadowDB(), FakeClient({"KXBTC15M": [mk_market()]}), FakeSpot(), notifier=n2, now=NOW)
+    assert n2.sent == []
+    monkeypatch.setattr(Config, "KALSHI_NOTIFY_SIGNALS", True)
+    n3 = FakeNotifier()
+    n3.enabled = False
+    cyc.run_kalshi_cycle(cfg, ShadowDB(), FakeClient({"KXBTC15M": [mk_market()]}), FakeSpot(), notifier=n3, now=NOW)
+    assert n3.sent == []
+
+
+def test_telegram_failure_does_not_block_signal_or_cycle(cfg):
+    class BrokenNotifier(FakeNotifier):
+        def send_message(self, t):
+            raise RuntimeError("telegram caído")
+    db = ShadowDB()
+    out = cyc.run_kalshi_cycle(cfg, db, FakeClient({"KXBTC15M": [mk_market()]}), FakeSpot(), notifier=BrokenNotifier(), now=NOW)
+    assert out["status"] == "ok" and len(db.inserted) == 1
+
+
+def test_describe_strike_and_levels():
+    assert eng.describe_strike({"asset": "BTC", "strike_type": "greater", "floor_strike": 44509.25}) == "BTC ≥ 44,509"
+    assert eng.describe_strike({"asset": "ETH", "strike_type": "greater_or_equal", "floor_strike": 1425.65}) == "ETH ≥ 1,425.65"
+    assert eng.describe_strike({"asset": "ETH", "strike_type": "less", "cap_strike": 1425.0}) == "ETH < 1,425"
+    assert eng.describe_strike({"asset": "BTC", "strike_type": "between", "floor_strike": 44000, "cap_strike": 44500}) == "BTC 44,000–44,500"
+
+
+def test_result_message_win_loss_and_equity(cfg):
+    sig = open_sig("YES", expiration_value="60123.4", asset="BTC", strike_type="greater_or_equal", floor_strike=60000.0)
+    win = eng.build_result_message(sig, "win", 20.18)
+    assert win.startswith("✅") and "ganó" in win and "Ganaste 70%" in win and "$20.18" in win and "60123.4" in win
+    loss = eng.build_result_message(sig, "loss", None)
+    assert loss.startswith("🛑") and "perdió" in loss and "Perdiste 100%" in loss and "Equity" not in loss
+
+
+def test_resolve_sends_result_message_and_respects_flag(cfg, monkeypatch):
+    sig = open_sig("NO", asset="BTC", strike_type="greater_or_equal", floor_strike=60000.0)
+    client = FakeClient(markets={"KXBTC15M-26DEC171815-15": {"result": "no", "expiration_value": "59990"}})
+    db, n = ShadowDB([sig]), FakeNotifier()
+    db.apply_binary_signal_pnl = lambda *a, **k: 20.31
+    cyc.run_kalshi_resolve(cfg, db, client, notifier=n, now=NOW)
+    assert len(n.sent) == 1 and n.sent[0].startswith("✅") and "$20.31" in n.sent[0]
+    monkeypatch.setattr(Config, "KALSHI_NOTIFY_RESOLUTIONS", False)
+    n2 = FakeNotifier()
+    cyc.run_kalshi_resolve(cfg, ShadowDB([open_sig("NO")]), client, notifier=n2, now=NOW)
+    assert n2.sent == []
+
+
+def test_resolve_shadow_sets_results_voids_old_and_prunes_once(cfg):
+    item = lambda t, mins_ago: {"ticker": t, "close_time": (NOW - timedelta(minutes=mins_ago)).isoformat()}
+    db = ShadowDB(unresolved=[item("A", 10), item("B", 10), item("C", 73 * 60), item("D", 10)])
+    client = FakeClient(markets={"A": {"result": "yes", "expiration_value": "1.5"}, "B": {"result": "no"},
+                                 "C": {}, "D": {"result": ""}})
+    out = cyc.run_kalshi_resolve(cfg, db, client, now=NOW)
+    assert out["shadow_resolved"] == 2
+    assert ("A", "yes", "1.5") in db.shadow_results and ("B", "no", None) in db.shadow_results
+    assert ("C", "void", None) in db.shadow_results            # nunca liquidó en 72 h
+    assert all(r[0] != "D" for r in db.shadow_results)         # aún sin resultado: se reintenta
+    assert db.pruned == [cfg.KALSHI_SHADOW_RETENTION_DAYS]
+    cyc.run_kalshi_resolve(cfg, db, client, now=NOW)
+    assert len(db.pruned) == 1                                  # limpieza limitada a 1 vez cada 6 h
+
+
+def test_resolve_shadow_failure_is_harmless(cfg):
+    db = ShadowDB()
+
+    def boom(*a, **k):
+        raise RuntimeError("db caída")
+    db.get_unresolved_kalshi_shadow = boom
+    assert cyc.run_kalshi_resolve(cfg, db, FakeClient(), now=NOW)["status"] == "ok"
+
+
+def test_describe_bet_in_plain_words():
+    assert eng.describe_bet({"asset": "BTC", "strike_type": "greater", "direction": "YES"}) == "que BTC cierre por encima del umbral"
+    assert eng.describe_bet({"asset": "BTC", "strike_type": "greater_or_equal", "direction": "NO"}) == "que BTC cierre por debajo del umbral"
+    assert eng.describe_bet({"asset": "ETH", "strike_type": "less", "direction": "NO"}) == "que ETH cierre por encima del umbral"
+    assert eng.describe_bet({"asset": "ETH", "strike_type": "between", "direction": "YES"}) == "que ETH cierre dentro del rango"
+    msg = eng.build_signal_message({"asset": "ETH", "market_kind": "up15m", "series_ticker": "KXETH15M", "strike_type": "greater_or_equal",
+                                    "floor_strike": 1425.65, "cap_strike": None, "direction": "NO", "my_prob": 0.44, "market_price": 0.36,
+                                    "fee_per_contract": 0.016, "ev_net": 0.064, "spot": 1426.0, "sigma_per_min": 0.0009,
+                                    "minutes_left": 12.0, "close_time": "2026-12-18T14:30:00+00:00"}, Config)
+    assert "Apuesta: que ETH cierre por debajo del umbral" in msg
