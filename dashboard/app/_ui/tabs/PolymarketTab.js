@@ -281,12 +281,12 @@ export default function PolymarketTab({ data }) {
           </label>
         </div>
       )}
-      <PerformanceCard title={`Performance — Polymarket (${selected?.label || "sin categorías excluidas"})`}
-        subtitle="Retorno comparando precio de entrada contra precio de salida (target o stop); expectancy en R-múltiplos sobre el riesgo inicial."
+      <PerformanceCard title={`Rendimiento — ${selected?.label || "sin categorías excluidas"}`}
+        subtitle="Retorno de entrada a salida (target o stop). Expectancy en R-múltiplos sobre el riesgo inicial."
         emptyMessage="Sin señales resueltas todavía en esta ventana — las métricas aparecen cuando el motor encuentre y cierre alguna."
         statCards={buildPolymarketStatCards(selected?.stats)} />
       {excluded.length > 0 && (
-        <p className="card-subtitle">
+        <p className="page-note">
           Excluidas del indicador de arriba por bajo desempeño: {excluded.join(", ")}.{" "}
           {selected?.stats_all_categories?.n > 0 && (
             <>Con esas categorías incluidas, el win rate real es {selected.stats_all_categories.win_rate.toFixed(1)}%
@@ -295,18 +295,18 @@ export default function PolymarketTab({ data }) {
         </p>
       )}
       <div className="card">
-        <h2>Performance por categoría</h2>
-        <p className="card-subtitle">Categorías activas (no excluidas del filtro). Las excluidas quedan ocultas por defecto — hay un botón para mostrarlas si hace falta compararlas.</p>
+        <h2>Rendimiento por categoría</h2>
+        <p className="card-subtitle">Categorías activas. Las excluidas por bajo desempeño se pueden mostrar con el botón de abajo.</p>
         <PolymarketCategoryTable byCategory={data.polymarket_stats_by_category} excludedCategories={excluded} />
       </div>
       <div className="card">
-        <h2>Performance por confianza</h2>
-        <p className="card-subtitle">Tampoco hay una probabilidad calculada acá (ver Calibración — Clima para el motivo) — es la confianza 1-5 que le puso el motor a cada señal, para ver si un número más alto de verdad predice mejor resultado. Mismas categorías excluidas del filtro de arriba.</p>
+        <h2>Rendimiento por confianza</h2>
+        <p className="card-subtitle">Confianza 1–5 asignada por el motor a cada señal; sirve para ver si un valor más alto predice mejor resultado. No es una probabilidad calculada. Mismas categorías excluidas del filtro de arriba.</p>
         <DimensionTable byDimension={data.polymarket_stats_by_confidence} dimensionLabel="Confianza"
           emptyMessage="Todavía no hay señales resueltas con confianza registrada para desglosar." />
       </div>
       <EquityCard title="Equity — Polymarket"
-        subtitle="Evolución del capital simulado de este módulo a lo largo del tiempo (arranca en $20)."
+        subtitle="Evolución del capital simulado del módulo."
         points={data.equity_polymarket} />
       <div className="card">
         <h2>Señales abiertas ({data.polymarket_open?.length || 0})</h2>

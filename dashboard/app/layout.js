@@ -1,11 +1,8 @@
-// Fuentes autoalojadas (@fontsource): antes se cargaban con un @import de
-// Google Fonts en el CSS, que bloquea el render y hace un pedido a un tercero.
-// Solo el subset latino (cubre el español); font-display: swap viene incluido.
-import "@fontsource/archivo-black/latin-400.css";
-import "@fontsource/jetbrains-mono/latin-400.css";
-import "@fontsource/jetbrains-mono/latin-500.css";
-import "@fontsource/jetbrains-mono/latin-600.css";
-import "@fontsource/jetbrains-mono/latin-700.css";
+// Una sola familia tipográfica (Inter variable, autoalojada): legible a
+// tamaños chicos, con cifras tabulares para alinear los números. Antes eran
+// dos fuentes decorativas (Archivo Black + JetBrains Mono) cargadas desde
+// Google Fonts. Los subsets se descargan solo si la página los necesita.
+import "@fontsource-variable/inter/index.css";
 import "./globals.css";
 
 export const metadata = {
@@ -13,18 +10,27 @@ export const metadata = {
   description: "Bitácora en vivo del sistema de trading",
 };
 
-// Tema oscuro declarado: barra del navegador móvil y controles nativos
-// (scrollbars, inputs) coherentes con el panel.
+// Barra del navegador móvil y controles nativos acordes a cada tema.
 export const viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0A0D12",
-  colorScheme: "dark",
+  colorScheme: "dark light",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f6f7f9" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b0d10" },
+  ],
 };
+
+// Aplica el tema guardado ANTES de pintar, para que no haya un destello del
+// tema equivocado. Sin preferencia guardada se sigue la del sistema.
+const THEME_INIT = `try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark"){document.documentElement.dataset.theme=t}}catch(e){}`;
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="es">
+    <html lang="es" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
+      </head>
       <body>{children}</body>
     </html>
   );

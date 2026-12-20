@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Children, Fragment, useEffect, useId, useRef, useState } from "react";
 
 // ────────────────────────────────────────────────────────────────────
 // Diccionario en español simple. Centraliza las explicaciones de los
@@ -33,6 +33,9 @@ const ICON_PATHS = {
   stop: (<><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></>),
   alert: (<><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></>),
   circle: <circle cx="12" cy="12" r="10" />,
+  sun: (<><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></>),
+  moon: <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />,
+  trend: (<><polyline points="22 7 13.5 15.5 8.5 10.5 2 17" /><polyline points="16 7 22 7 22 13" /></>),
 };
 export function Icon({ name, size = 14, label, className = "" }) {
   return (
@@ -144,7 +147,23 @@ export function directionLabel(dir) {
 export function Info({ text, wide }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
+  const tipRef = useRef(null);
   const id = useId();
+  // Centra el globo sobre el "?" y lo desplaza lo justo para que nunca quede
+  // cortado por el borde de la pantalla (importante en móvil).
+  const place = () => {
+    requestAnimationFrame(() => {
+      const tip = tipRef.current;
+      if (!tip) return;
+      tip.style.setProperty("--tt-shift", "0px");
+      const r = tip.getBoundingClientRect();
+      const pad = 12;
+      let shift = 0;
+      if (r.left < pad) shift = pad - r.left;
+      else if (r.right > window.innerWidth - pad) shift = window.innerWidth - pad - r.right;
+      tip.style.setProperty("--tt-shift", `${shift}px`);
+    });
+  };
   useEffect(() => {
     if (!open) return undefined;
     const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
@@ -157,29 +176,23 @@ export function Info({ text, wide }) {
     };
   }, [open]);
   return (
-    <span className={`info-badge${open ? " open" : ""}`} ref={ref}>
+    <span className={`info-badge${open ? " open" : ""}`} ref={ref} onMouseEnter={place}>
       <button
         type="button"
         className="info-btn"
         aria-label="Más información"
         aria-expanded={open}
         aria-describedby={id}
-        onClick={() => setOpen((o) => !o)}
+        onFocus={place}
+        onClick={() => { setOpen((o) => !o); place(); }}
       >
         ?
       </button>
-      <span id={id} role="tooltip" className={`info-tooltip${wide ? " wide" : ""}`}>{text}</span>
+      <span id={id} ref={tipRef} role="tooltip" className={`info-tooltip${wide ? " wide" : ""}`}>{text}</span>
     </span>
   );
 }
 
-// NUEVO: desde el commit "Change timestamps to ISO 8601 format in Supabase
-// DB" (1 sep), supabase_db.py guarda los ts nuevos como string ISO 8601
-// (timestamptz nativo de Postgres) en vez de segundos unix. Pero las filas
-// más viejas en la base todavía tienen el formato anterior (número). Este
-// helper soporta los dos: string → new Date() lo parsea directo; número →
-// se asume que sigue siendo segundos unix, así que se multiplica por 1000.
-// Todo el dashboard debe usar esto en vez de `new Date(x * 1000)` a mano.
 export function parseTs(ts) {
   if (ts === null || ts === undefined) return null;
   return typeof ts === "string" ? new Date(ts) : new Date(ts * 1000);
@@ -198,78 +211,77 @@ export function formatChartDate(ts) {
 // donde el dashboard se permite un poco de espectáculo (relleno con
 // degradé, cuadrícula, tooltip al pasar el dedo/mouse). El resto del panel
 // se mantiene deliberadamente tranquilo alrededor de esto.
+// Rango del eje Y con decimales suficientes (antes "$19, $19, $18" por
+// redondear a enteros) y etiquetas en HTML: el SVG se estira al ancho de la
+// tarjeta, así que el texto dentro del SVG salía deformado.
+function axisFormat(v, range) {
+  const d = range < 2 ? 2 : range < 20 ? 1 : 0;
+  return `$${v.toFixed(d)}`;
+}
+
 export function EquityChart({ points, riskContext }) {
   const [hoverIdx, setHoverIdx] = useState(null);
-  const fillId = `equityFill${useId().replace(/:/g, "")}`;
   if (!points || points.length < 2) {
-    return <div className="empty">Todavía no hay suficiente historial de equity.</div>;
+    return <p className="empty">Todavía no hay suficiente historial para dibujar el gráfico (se necesitan al menos 2 puntos).</p>;
   }
+  const W = 1000;
+  const H = 300;
+  const padY = 14;
   const values = points.map((p) => p.equity);
-  const min = Math.min(...values);
-  const max = Math.min(...values) === Math.max(...values) ? min + 1 : Math.max(...values);
-  const w = 640, h = 200, padX = 4, padTop = 14, padBottom = 24;
-  const xAt = (i) => padX + (i / (points.length - 1)) * (w - padX * 2);
-  const yAt = (v) => padTop + (1 - (v - min) / (max - min)) * (h - padTop - padBottom);
-  const linePoints = points.map((p, i) => `${xAt(i)},${yAt(p.equity)}`).join(" ");
-  const areaPoints = `${xAt(0)},${h - padBottom} ${linePoints} ${xAt(points.length - 1)},${h - padBottom}`;
+  // "Máximo previo" acumulado: la línea punteada marca el pico alcanzado hasta cada punto.
+  let runMax = -Infinity;
+  const peaks = values.map((v) => (runMax = Math.max(runMax, v)));
+  const minV = Math.min(...values);
+  const maxV = Math.max(...peaks);
+  const spread = maxV - minV || Math.max(maxV * 0.02, 0.5);
+  const lo = minV - spread * 0.08;
+  const hi = maxV + spread * 0.08;
+  const xAt = (i) => (i / (points.length - 1)) * W;
+  const yAt = (v) => padY + (1 - (v - lo) / (hi - lo)) * (H - padY * 2);
+  const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)} ${yAt(p.equity).toFixed(1)}`).join(" ");
+  const peakPath = peaks.map((v, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`).join(" ");
+  const areaPath = `${linePath} L${W} ${H} L0 ${H} Z`;
+  const fillId = `equityFill${useId().replace(/:/g, "")}`;
   const first = values[0];
   const last = values[values.length - 1];
-  const changePct = first !== 0 ? ((last - first) / Math.abs(first)) * 100 : 0;
-  const positive = changePct >= 0;
-  const hover = hoverIdx !== null ? points[hoverIdx] : null;
-
-  // FIX (07/10/2026, pedido del usuario): el texto decía "desde el inicio del
-  // historial", pero la serie ya arranca en el último reinicio a $20 de cada
-  // módulo (ver EQUITY_RESET_TS_BY_MODULE en api/data/route.js) -- los
-  // puntos anteriores se excluyen. Se muestra la fecha de ese reinicio y
-  // cuántos días lleva la corrida, para que el % no parezca de más tiempo.
+  const changePct = first ? ((last - first) / first) * 100 : 0;
+  const negative = last < first;
+  // La serie arranca en el último reinicio del módulo (ver
+  // EQUITY_RESET_TS_BY_MODULE en api/data/route.js): se muestra desde cuándo y
+  // cuántos días lleva, para que el % no parezca de un período más largo.
   const startDate = parseTs(points[0].ts);
   const endDate = parseTs(points[points.length - 1].ts);
   const runDays = startDate && endDate ? Math.max(0, Math.round((endDate - startDate) / 86400000)) : null;
   const sinceLabel = startDate
-    ? `desde el último reinicio a $20 (${startDate.toLocaleDateString(APP_LOCALE, { day: "2-digit", month: "2-digit" })}${runDays !== null ? `, ${runDays} día${runDays === 1 ? "" : "s"}` : ""})`
+    ? `desde el último reinicio (${startDate.toLocaleDateString(APP_LOCALE, { day: "2-digit", month: "2-digit" })}${runDays !== null ? `, ${runDays} día${runDays === 1 ? "" : "s"}` : ""})`
     : "desde el inicio del historial";
+  const ticks = [0, 0.5, 1].map((f) => ({ f, v: hi - f * (hi - lo) }));
+  const range = hi - lo;
+  const dateOf = (i) => formatChartDate(points[i].ts);
 
-  // NUEVO (15/09/2026, pedido del usuario -- "mejorar los gráficos de
-  // equity"): peak móvil punto a punto (el máximo visto hasta cada
-  // índice) y la zona "underwater" entre ese peak y el valor real, para
-  // que el drawdown se vea de un vistazo en vez de tener que restar a
-  // mano con el tooltip. Mismo concepto que usa risk_manager.py para el
-  // throttle de tamaño de cripto (ver drawdown_risk_multiplier), acá
-  // aplicado de forma genérica a las 4 series de equity.
-  let peakSoFar = -Infinity;
-  const runningPeak = values.map((v) => (peakSoFar = Math.max(peakSoFar, v)));
-  const peakLinePoints = points.map((p, i) => `${xAt(i)},${yAt(runningPeak[i])}`).join(" ");
-  const underwaterPoints = `${linePoints} ${points.map((p, i) => `${xAt(points.length - 1 - i)},${yAt(runningPeak[points.length - 1 - i])}`).join(" ")}`;
+  const hover = hoverIdx !== null ? points[hoverIdx] : null;
+  const shown = hoverIdx !== null ? hoverIdx : points.length - 1;
+  const dotLeft = (xAt(shown) / W) * 100;
+  const dotTop = (yAt(points[shown].equity) / H) * 100;
+  const prev = hoverIdx !== null && hoverIdx > 0 ? points[hoverIdx - 1].equity : null;
 
-  function handleMove(clientX, svgEl) {
-    const rect = svgEl.getBoundingClientRect();
-    const relX = ((clientX - rect.left) / rect.width) * w;
-    let nearest = 0, best = Infinity;
-    points.forEach((p, i) => {
-      const d = Math.abs(xAt(i) - relX);
-      if (d < best) { best = d; nearest = i; }
-    });
-    setHoverIdx(nearest);
+  function setFromEvent(e) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const clientX = e.touches && e.touches.length ? e.touches[0].clientX : e.clientX;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    setHoverIdx(Math.round(ratio * (points.length - 1)));
   }
 
-  const gridLines = [0.25, 0.5, 0.75];
   return (
-    <div className="equity-chart-wrap">
+    <div className={`equity-chart-wrap${negative ? " negative" : ""}`}>
       <div className="equity-chart-header">
-        <div className="equity-value">${last.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-        <div className={`equity-change ${positive ? "ok" : "fail"}`}>
-          {positive ? "▲ " : "▼ "} {Math.abs(changePct).toFixed(2)}% {sinceLabel}
+        <div className="equity-value">${last.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+        <div className={`equity-change ${negative ? "fail" : "ok"}`}>
+          {negative ? "▼" : "▲"} {Math.abs(changePct).toFixed(2)}% {sinceLabel}
         </div>
       </div>
-      {/* NUEVO (15/09/2026): contexto del throttle de drawdown en vivo --
-          solo se pasa riskContext para cripto (ver EquityCard más abajo).
-          FIX (15/09/2026, mismo día): el texto ya NO dice "bloquea señales
-          nuevas" -- otra sesión en paralelo reemplazó el bloqueo binario
-          por un throttle continuo de tamaño de posición el mismo día (ver
-          drawdown_risk_multiplier() en risk_manager.py) mientras se
-          armaba este gráfico. "ok" acá significa "sin throttle todavía"
-          (dd_pct por debajo de throttle_start_pct), no "no bloqueado". */}
+      {/* Contexto del throttle de drawdown en vivo (solo se pasa para cripto):
+          "ok" = todavía sin throttle (dd_pct por debajo de throttle_start_pct). */}
       {riskContext && riskContext.current_dd_pct !== null && (
         <div className={`equity-risk-context ${riskContext.current_dd_pct > riskContext.throttle_start_pct ? "fail" : "ok"}`}>
           Drawdown actual (últimos {riskContext.window_days}d): {riskContext.current_dd_pct.toFixed(1)}%
@@ -278,107 +290,78 @@ export function EquityChart({ points, riskContext }) {
             : ` (el throttle empieza a reducir tamaño a partir de ${riskContext.throttle_start_pct}%)`}
         </div>
       )}
-      <svg
-        viewBox={`0 0 ${w} ${h}`}
-        className="equity-chart"
-        preserveAspectRatio="none"
-        onMouseMove={(e) => handleMove(e.clientX, e.currentTarget)}
-        onMouseLeave={() => setHoverIdx(null)}
-        onTouchMove={(e) => { if (e.touches[0]) handleMove(e.touches[0].clientX, e.currentTarget); }}
-        onTouchEnd={() => setHoverIdx(null)}
-        role="img"
-        aria-label={`Evolución del equity: de $${first.toFixed(2)} a $${last.toFixed(2)} (${positive ? "+" : "-"}${Math.abs(changePct).toFixed(2)}%) en ${points.length} puntos. Con el foco, usá las flechas izquierda y derecha para recorrer los valores.`}
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowLeft") { e.preventDefault(); setHoverIdx((i) => Math.max(0, (i === null ? points.length - 1 : i) - 1)); }
-          else if (e.key === "ArrowRight") { e.preventDefault(); setHoverIdx((i) => Math.min(points.length - 1, (i === null ? points.length - 1 : i) + 1)); }
-          else if (e.key === "Home") { e.preventDefault(); setHoverIdx(0); }
-          else if (e.key === "End") { e.preventDefault(); setHoverIdx(points.length - 1); }
-          else if (e.key === "Escape") setHoverIdx(null);
-        }}
-        onBlur={() => setHoverIdx(null)}
-      >
-        <defs>
-          <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.32" />
-            <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        {gridLines.map((g) => {
-          const y = padTop + g * (h - padTop - padBottom);
-          const value = max - g * (max - min);
-          return (
-            <g key={g}>
-              <line x1={padX} x2={w - padX} y1={y} y2={y} className="equity-grid-line" />
-              {/* NUEVO (15/09/2026, pedido del usuario): antes el valor de
-                  cada línea de grilla solo se veía al hacer hover en algún
-                  punto cercano -- ahora queda como referencia pasiva sin
-                  necesidad de tocar/pasar el mouse. */}
-              <text x={w - padX - 4} y={y - 3} className="equity-grid-label" textAnchor="end">
-                ${value.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-              </text>
-            </g>
-          );
-        })}
-        <polygon points={underwaterPoints} className="equity-underwater" />
-        <polygon points={areaPoints} fill={`url(#${fillId})`} className="equity-area" />
-        <polyline points={peakLinePoints} fill="none" className="equity-peak-line" />
-        <polyline points={linePoints} fill="none" stroke="var(--accent)" strokeWidth="2.25"
-          strokeLinejoin="round" strokeLinecap="round" className="equity-line" />
-        {hover && (
-          <g className="equity-hover">
-            <line x1={xAt(hoverIdx)} x2={xAt(hoverIdx)} y1={padTop} y2={h - padBottom} className="equity-crosshair" />
-            <circle cx={xAt(hoverIdx)} cy={yAt(hover.equity)} r="4" className="equity-hover-dot" />
-          </g>
-        )}
-        {!hover && (
-          <circle cx={xAt(points.length - 1)} cy={yAt(last)} r="4" className="equity-hover-dot equity-hover-dot-static" />
-        )}
-      </svg>
-      <div className="sr-only" aria-live="polite">
-        {hover ? `${formatChartDate(hover.ts)}: $${hover.equity.toFixed(2)}` : ""}
-      </div>
-      {hover && (
+      <div className="equity-plot">
         <div
-          className="equity-tooltip"
-          style={{ left: `${(xAt(hoverIdx) / w) * 100}%` }}
+          className="equity-canvas"
+          onMouseMove={setFromEvent}
+          onMouseLeave={() => setHoverIdx(null)}
+          onTouchStart={setFromEvent}
+          onTouchMove={setFromEvent}
+          onTouchEnd={() => setHoverIdx(null)}
         >
-          <div className="equity-tooltip-value">${hover.equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-          {hoverIdx > 0 && (() => {
-            // AUDITORÍA (09/09/2026, pedido del usuario -- "saltos" raros
-            // en el equity): antes el tooltip solo mostraba el valor y la
-            // fecha de ese punto, sin decir cuánto cambió respecto al
-            // anterior -- para ver si un salto puntual era razonable había
-            // que restar a mano entre dos hovers. Ahora se muestra el
-            // delta ($ y %) contra el punto inmediatamente anterior de esa
-            // misma serie.
-            const prev = points[hoverIdx - 1].equity;
-            const deltaDollars = hover.equity - prev;
-            const deltaPct = prev !== 0 ? (deltaDollars / Math.abs(prev)) * 100 : null;
-            const deltaPositive = deltaDollars >= 0;
-            return (
-              <div className={`equity-tooltip-delta ${deltaPositive ? "ok" : "fail"}`}>
-                {deltaPositive ? "▲" : "▼"} {formatPnlDollars(deltaDollars)}
-                {deltaPct !== null ? ` (${deltaPositive ? "+" : ""}${deltaPct.toFixed(1)}%)` : ""} vs. punto anterior
-              </div>
-            );
-          })()}
-          <div className="equity-tooltip-date">{formatChartDate(hover.ts)}</div>
+          <svg
+            className="equity-chart"
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="none"
+            role="img"
+            aria-label={`Evolución del equity: de $${first.toFixed(2)} a $${last.toFixed(2)} (${changePct >= 0 ? "+" : "-"}${Math.abs(changePct).toFixed(2)}%) en ${points.length} puntos. Con el foco, usá las flechas izquierda y derecha para recorrer los valores.`}
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") { e.preventDefault(); setHoverIdx((i) => Math.max(0, (i === null ? points.length - 1 : i) - 1)); }
+              else if (e.key === "ArrowRight") { e.preventDefault(); setHoverIdx((i) => Math.min(points.length - 1, (i === null ? points.length - 1 : i) + 1)); }
+              else if (e.key === "Home") { e.preventDefault(); setHoverIdx(0); }
+              else if (e.key === "End") { e.preventDefault(); setHoverIdx(points.length - 1); }
+              else if (e.key === "Escape") setHoverIdx(null);
+            }}
+            onBlur={() => setHoverIdx(null)}
+          >
+            <defs>
+              <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--line)" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="var(--line)" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            {ticks.map((t) => (
+              <line key={t.f} className="equity-grid-line" x1="0" x2={W} y1={yAt(t.v)} y2={yAt(t.v)} />
+            ))}
+            <path d={areaPath} fill={`url(#${fillId})`} stroke="none" />
+            <path className="equity-peak-line" d={peakPath} />
+            <path className="equity-line" d={linePath} />
+            {hoverIdx !== null && <line className="equity-crosshair" x1={xAt(hoverIdx)} x2={xAt(hoverIdx)} y1="0" y2={H} />}
+          </svg>
+          <span className="equity-dot" style={{ left: `${dotLeft}%`, top: `${dotTop}%` }} aria-hidden="true" />
+          {hover && (
+            <div
+              className="equity-tooltip"
+              style={{ left: `${dotLeft}%`, transform: dotLeft < 18 ? "translateX(0)" : dotLeft > 82 ? "translateX(-100%)" : "translateX(-50%)" }}
+              aria-hidden="true"
+            >
+              <div className="equity-tooltip-value">${hover.equity.toFixed(2)}</div>
+              {prev !== null && (
+                <div className={`equity-tooltip-delta ${hover.equity - prev >= 0 ? "ok" : "fail"}`}>
+                  {hover.equity - prev >= 0 ? "▲" : "▼"} {formatPnlDollars(hover.equity - prev)}
+                </div>
+              )}
+              <div className="equity-tooltip-date">{formatChartDate(hover.ts)}</div>
+            </div>
+          )}
         </div>
-      )}
+        <div className="equity-yaxis" aria-hidden="true">
+          {ticks.map((t) => (
+            <span key={t.f} className="equity-ylabel" style={{ top: `${(yAt(t.v) / H) * 100}%` }}>{axisFormat(t.v, range)}</span>
+          ))}
+        </div>
+      </div>
+      <div className="equity-xaxis" aria-hidden="true">
+        <span>{dateOf(0)}</span>
+        <span>{dateOf(points.length - 1)}</span>
+      </div>
+      <div className="equity-legend" aria-hidden="true"><i className="equity-legend-dash" /> Línea punteada: máximo alcanzado</div>
+      <div className="sr-only" aria-live="polite">{hover ? `${formatChartDate(hover.ts)}: $${hover.equity.toFixed(2)}` : ""}</div>
     </div>
   );
 }
 
-// Tarjeta de equity reutilizable — AUDITORÍA (13/09/2026, pedido del
-// usuario): antes las 4 series de equity (cripto/clima/Polymarket/MLB)
-// vivían todas agrupadas en un selector de pestañas dentro del tab Cripto
-// (EquityModuleTabs, ver historial en git). Eso hacía que para ver el
-// equity de MLB, por ejemplo, hubiera que ir al tab Cripto y tocar otra
-// pestaña ahí adentro -- confuso, porque el equity de MLB no tiene nada
-// que ver con cripto. Ahora cada tab (CriptoTab/WeatherTab/MlbTab/
-// PolymarketTab) muestra directamente el gráfico de SU propio módulo, acá
-// mismo donde vive el resto de sus métricas.
 export function EquityCard({ title, subtitle, points, riskContext }) {
   return (
     <div className="card">
@@ -470,87 +453,96 @@ export function PlainSummary({ halted, haltReason, stats, label, windowLabel }) 
 // clima, MLB) comparten el mismo carrusel de tarjetas (RowCarousel más
 // abajo), que ya resuelve el mismo problema de forma más legible en mobile.
 
-// NUEVO: hook compartido por todos los carruseles (indicadores, posiciones
-// abiertas, bitácora de decisiones). Centraliza el cálculo de "qué tarjeta
-// está a la vista" (para los puntos/flechas) y el scroll programático al
-// hacer click en una flecha o un punto — antes esta lógica estaba duplicada
-// solo para el carrusel de indicadores.
-export function useCarouselNav() {
-  const containerRef = useRef(null);
-  const [active, setActive] = useState(0);
-  // FIX: antes esto corría sin throttle en CADA evento "scroll" — con
-  // scroll-behavior: smooth (ver goTo) eso dispara decenas de re-renders
-  // seguidos por un solo desplazamiento. Se agenda a lo sumo un cálculo por
-  // frame con requestAnimationFrame; si ya hay uno pendiente, los eventos
-  // intermedios se ignoran.
-  const rafRef = useRef(null);
-  function handleScroll() {
-    if (rafRef.current !== null) return;
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = null;
-      const el = containerRef.current;
-      if (!el || el.children.length === 0) return;
-      const cardWidth = el.children[0].offsetWidth + 12; // + gap
-      setActive(Math.round(el.scrollLeft / cardWidth));
-    });
-  }
-  function goTo(i) {
-    const el = containerRef.current;
-    if (!el || !el.children.length) return;
-    const idx = Math.max(0, Math.min(el.children.length - 1, i));
-    const target = el.children[idx];
-    // FIX (15/09/2026, pedido del usuario): scrollIntoView() deja que el
-    // navegador elija qué ancestros scrollear para traer el elemento a
-    // la vista -- en mobile esto puede terminar moviendo la PÁGINA
-    // entera en vez de (o además de) el carrusel, específicamente al
-    // tocar las flechas ‹ › (que llaman a goTo -- scroll programático).
-    // Los fixes anteriores de touch-action/overscroll-behavior-x NO
-    // cubrían este caso porque esos solo rigen gestos táctiles de
-    // deslizar, no scrollIntoView(). Se reemplaza por scrollTo()
-    // directamente sobre containerRef (el propio track del carrusel),
-    // calculado con getBoundingClientRect() para no depender de la
-    // cadena de offsetParent -- así el scroll nunca puede salirse del
-    // contenedor del carrusel hacia un ancestro.
-    const delta = target.getBoundingClientRect().left - el.getBoundingClientRect().left;
-    el.scrollTo({ left: el.scrollLeft + delta, behavior: "smooth" });
-  }
-  useEffect(() => () => {
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-  }, []);
-  return { containerRef, active, handleScroll, goTo };
+// ── Tablas de datos ──────────────────────────────────────────────────
+// Antes cada lista era un carrusel que mostraba UN registro a la vez (20
+// clics para ver 20 trades). Ahora se ven todos de un vistazo en una tabla
+// real (en móvil cada fila pasa a ser una tarjeta con etiqueta: valor).
+// Se mantiene la interfaz de antes (items / keyExtractor / renderFields):
+// las tablas se arman leyendo los <RowField> que devuelve renderFields.
+const TABLE_PAGE_SIZE = 10;
+
+const DATE_RE = /^\d{1,2}\/\d{1,2}\/\d{2,4}/;
+function isDateLike(v) {
+  return typeof v === "string" && DATE_RE.test(v.trim());
+}
+function isNumericLike(v) {
+  if (typeof v === "number") return true;
+  if (typeof v === "string") return !isDateLike(v) && v.length <= 28 && /^[\s+\-−–]*\$?\s?\d/.test(v.trim());
+  return !!(v && typeof v === "object" && v.props && typeof v.props.className === "string" && v.props.className.includes("cell-bar-wrap"));
 }
 
-// NUEVO: flechas + puntos (o contador, si hay muchos elementos) debajo de
-// cualquier carrusel horizontal. Antes solo existían los puntos, que no
-// alcanzan para "adelante/atrás" sin deslizar con el dedo — esto agrega
-// una forma explícita de navegar, y con más de `maxDots` elementos (p.ej.
-// la bitácora de decisiones puede tener decenas) evita una fila de puntos
-// imposible de leer, mostrando "3 / 47" en su lugar.
-export function CarouselNav({ count, active, goTo, maxDots = 10 }) {
-  if (count <= 1) return null;
+function extractFields(node) {
+  const fields = [];
+  const extras = [];
+  const walk = (children) => {
+    Children.toArray(children).forEach((child) => {
+      if (!child || typeof child !== "object") return;
+      if (child.type === Fragment) { walk(child.props.children); return; }
+      if (child.type === RowField) fields.push({ label: child.props.label, value: child.props.value, tone: child.props.tone });
+      else extras.push(child);
+    });
+  };
+  walk(node);
+  return { fields, extras };
+}
+
+export function RowCarousel({ items, keyExtractor, renderFields, emptyMessage, pageSize = TABLE_PAGE_SIZE }) {
+  const [shown, setShown] = useState(pageSize);
+  if (!items || items.length === 0) return <p className="empty">{emptyMessage}</p>;
+  const parsed = items.map((item) => ({ key: keyExtractor(item), ...extractFields(renderFields(item)) }));
+  const labels = [];
+  parsed.forEach((p) => p.fields.forEach((f) => { if (!labels.includes(f.label)) labels.push(f.label); }));
+  const kinds = labels.map((label) => {
+    const vals = parsed.map((p) => (p.fields.find((f) => f.label === label) || {}).value).filter((v) => v != null && v !== "—");
+    if (vals.length === 0) return "";
+    if (vals.every(isDateLike)) return "date";
+    return vals.every(isNumericLike) ? "num" : "";
+  });
+  const visible = parsed.slice(0, shown);
   return (
-    <div className="carousel-nav">
-      <button type="button" className="carousel-arrow" onClick={() => goTo(active - 1)}
-        disabled={active === 0} aria-label="Anterior">‹</button>
-      {count <= maxDots ? (
-        <div className="carousel-dots">
-          {Array.from({ length: count }).map((_, i) => (
-            <button key={i} type="button" className={`carousel-dot ${i === active ? "active" : ""}`}
-              aria-label={`Ir a la tarjeta ${i + 1}`} onClick={() => goTo(i)} />
-          ))}
+    <>
+      <div className="table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>{labels.map((l, i) => <th key={l} scope="col" className={kinds[i]}>{l}</th>)}</tr>
+          </thead>
+          <tbody>
+            {visible.map((p) => (
+              <Fragment key={p.key}>
+                <tr className={p.extras.length ? "has-extra" : ""}>
+                  {labels.map((l, i) => {
+                    const f = p.fields.find((x) => x.label === l);
+                    const v = f ? f.value : null;
+                    return (
+                      <td key={l} data-label={l} className={`${kinds[i]} ${(f && f.tone) || ""}`.trim()}>
+                        {v == null ? "—" : typeof v === "string" ? <WithIcons text={v} /> : v}
+                      </td>
+                    );
+                  })}
+                </tr>
+                {p.extras.length > 0 && (
+                  <tr className="row-extra"><td className="row-extra-cell" colSpan={labels.length}>{p.extras}</td></tr>
+                )}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {parsed.length > pageSize && (
+        <div className="table-more">
+          {shown < parsed.length ? (
+            <button type="button" className="ghost-btn" onClick={() => setShown((n) => n + pageSize)}>
+              Mostrar más ({parsed.length - shown} restantes)
+            </button>
+          ) : (
+            <button type="button" className="ghost-btn" onClick={() => setShown(pageSize)}>Mostrar menos</button>
+          )}
         </div>
-      ) : (
-        <span className="carousel-counter">{active + 1} / {count}</span>
       )}
-      <button type="button" className="carousel-arrow" onClick={() => goTo(active + 1)}
-        disabled={active === count - 1} aria-label="Siguiente">›</button>
-    </div>
+    </>
   );
 }
 
-// NUEVO: fila de una tarjeta (etiqueta arriba, valor abajo) — mismo patrón
-// visual que antes usaban las filas de tabla apiladas en mobile (data-label),
-// ahora reutilizado dentro de una tarjeta de carrusel.
 export function RowField({ label, value, tone }) {
   return (
     <div className="row-field">
@@ -560,49 +552,6 @@ export function RowField({ label, value, tone }) {
   );
 }
 
-// NUEVO: reemplaza la tabla ancha (que en mobile se convertía en una lista
-// vertical larga, una tarjeta debajo de la otra) por un carrusel horizontal
-// de tarjetas — una por fila, con scroll lateral, flechas y puntos, igual
-// que el carrusel de indicadores. Así la página no se alarga tanto hacia
-// abajo sin importar cuántas filas haya.
-export function RowCarousel({ items, keyExtractor, renderFields, emptyMessage, maxDots }) {
-  const { containerRef, active, handleScroll, goTo } = useCarouselNav();
-  if (!items || items.length === 0) {
-    return <p className="empty">{emptyMessage}</p>;
-  }
-  return (
-    <div className="row-carousel">
-      <div className="row-carousel-track" ref={containerRef} onScroll={handleScroll}>
-        {items.map((item) => (
-          <div className="row-card" key={keyExtractor(item)}>
-            {renderFields(item)}
-          </div>
-        ))}
-      </div>
-      <CarouselNav count={items.length} active={active} goTo={goTo} maxDots={maxDots} />
-    </div>
-  );
-}
-
-// CAMBIADO: de tabla con scroll horizontal a carrusel de tarjetas — mismo
-// lenguaje visual que los indicadores en vivo de cripto (una tarjeta por
-// categoría, flechas y puntos para navegar) en vez de una tabla ancha que
-// en mobile achicaba el texto o forzaba scroll lateral.
-// CAMBIADO (06/09/2026): antes mostraba SIEMPRE las categorías excluidas
-// mezcladas en el carrusel (marcadas 🚫) -- el usuario lo reportó como
-// ruido visual: Clima/Política/etc. ya están descartadas del indicador
-// principal, verlas repetidas acá abajo no aporta nada la mayoría de las
-// veces. Se sacan del carrusel por defecto; un toggle chico las trae de
-// vuelta para cuando sí hace falta compararlas (ej. decidir si sacar
-// alguna del filtro de exclusión).
-// NUEVO (08/09/2026): tabla genérica de desglose por dimensión -- misma
-// idea que PolymarketCategoryTable() de acá abajo pero sin la lógica de
-// categorías excluidas (no aplica ni a confianza de Cripto ni de
-// Polymarket). Pensada para reusarse con cualquier dict con shape
-// {clave: {n, win_rate, expectancy_r, profit_factor, total_r}} -- hoy
-// confidence de Cripto y Polymarket (ver computeStatsByConfidence() /
-// computePolymarketStatsByConfidence() en route.js), mañana cualquier
-// otra dimensión que se quiera desglosar sin duplicar el componente.
 export function DimensionTable({ byDimension, dimensionLabel = "Grupo", emptyMessage }) {
   const rows = Object.entries(byDimension || {}).sort((a, b) => b[1].total_r - a[1].total_r);
   if (rows.length === 0) {

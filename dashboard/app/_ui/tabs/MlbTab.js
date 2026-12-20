@@ -199,11 +199,11 @@ export default function MlbTab({ data }) {
 
       {selected ? (
         <>
-          <PerformanceCard title={`Performance — MLB (${versionLabel(selected)})`}
+          <PerformanceCard title={`Rendimiento — ${versionLabel(selected)}`}
             subtitle={`${selected.n} señal${selected.n === 1 ? "" : "es"} resuelta${selected.n === 1 ? "" : "s"}${formatVersionRangeEs(selected.first_seen, selected.last_seen) ? ` — ${formatVersionRangeEs(selected.first_seen, selected.last_seen)}` : ""}.`}
             emptyMessage="Sin señales de MLB resueltas en esta versión."
             statCards={buildMlbStatCards(selected.stats)} />
-          <CalibrationCard title={`Calibración — MLB (${versionLabel(selected)})`}
+          <CalibrationCard title={`Calibración — ${versionLabel(selected)}`}
             subtitle="Mismo cálculo que el histórico general, solo con señales generadas con esta configuración del modelo."
             emptyMessage="Sin señales suficientes en esta versión para calibrar."
             calibration={selected.calibration} />
@@ -211,19 +211,19 @@ export default function MlbTab({ data }) {
       ) : (
         <>
           <WindowSelect byWindow={mlbByWindow} value={selectedWindow} onChange={setSelectedWindow} />
-          <PerformanceCard title={`Performance — MLB (todas las versiones${selectedWin ? `, ${selectedWin.label}` : ", histórico"})`}
-            subtitle="Simulando apostar $1 nocional al equipo/lado que eligió el modelo, al precio de mercado del momento de la señal. Incluye todas las versiones del modelo — elegí una versión puntual arriba para desglosar."
+          <PerformanceCard title={`Rendimiento — todas las versiones${selectedWin ? `, ${selectedWin.label}` : ", histórico"}`}
+            subtitle="Simula apostar $1 al lado que eligió el modelo, al precio de mercado de la señal. Incluye todas las versiones; elegí una arriba para aislarla."
             emptyMessage="Sin señales de MLB resueltas todavía — las métricas aparecen cuando el partido termine y se pueda comparar con el resultado real."
             statCards={buildMlbStatCards(selectedWin ? selectedWin.stats : data.mlb_stats)} />
-          <CalibrationCard title={`Calibración — MLB (todas las versiones${selectedWin ? `, ${selectedWin.label}` : ", histórico"})`}
-            subtitle="Agrupa las señales por el % de probabilidad que les calculó el modelo, y compara contra cuántas veces ganó de verdad ese rango. Si el modelo estuviera bien calibrado, las dos columnas deberían quedar parecidas."
+          <CalibrationCard title={`Calibración — todas las versiones${selectedWin ? `, ${selectedWin.label}` : ", histórico"}`}
+            subtitle="Agrupa las señales por la probabilidad que calculó el modelo y la compara con cuántas veces ganó ese rango. Si está bien calibrado, ambas coinciden."
             emptyMessage="Todavía no hay suficientes señales de MLB con resultado real (ganó/perdió) para calibrar — los stop-loss y partidos cancelados no cuentan acá porque no sabemos si el lado elegido hubiera ganado."
             calibration={selectedWin ? selectedWin.calibration : data.mlb_calibration} />
         </>
       )}
 
       <EquityCard title="Equity — MLB"
-        subtitle="Evolución del capital simulado de este módulo a lo largo del tiempo (arranca en $20)."
+        subtitle="Evolución del capital simulado del módulo."
         points={data.equity_mlb} />
 
       <div className="card">

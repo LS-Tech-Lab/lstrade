@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { Icon } from "../_ui/shared";
 import { useRouter } from "next/navigation";
 
 export default function LoginPage() {
@@ -33,10 +34,11 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="login-wrap">
+    <main className="login-wrap">
       <form onSubmit={handleSubmit} className="login-card">
+        <span className="brand-mark" aria-hidden="true"><Icon name="trend" size={18} /></span>
         <h1>Trader IA 24/7</h1>
-        <p className="label">Acceso al panel</p>
+        <p className="label">Ingresá la contraseña para ver el panel.</p>
         <label htmlFor="password" className="sr-only">Contraseña</label>
         <input
           id="password"
@@ -56,6 +58,6 @@ export default function LoginPage() {
           {loading ? "Entrando…" : "Entrar"}
         </button>
       </form>
-    </div>
+    </main>
   );
 }

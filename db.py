@@ -553,7 +553,7 @@ class Database:
         return [dict(r) for r in rows]
 
     # NUEVO: Tracking de resultados de señales de Polymarket
-    def record_polymarket_signal(self, condition_id, question, direction, token_id, entry, target, stop, score=None, confidence=None, opportunity_score=None, fee_rate_bps=None):
+    def record_polymarket_signal(self, condition_id, question, direction, token_id, entry, target, stop, score=None, confidence=None, opportunity_score=None):
         self.conn.execute(
             """INSERT INTO polymarket_signals
             (condition_id, question, direction, token_id, entry, target, stop, ts_signaled, score, confidence, opportunity_score)

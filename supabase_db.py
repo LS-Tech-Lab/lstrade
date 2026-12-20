@@ -650,19 +650,8 @@ class SupabaseDatabase:
             }
         return result
 
-    def record_polymarket_signal(self, condition_id, question, direction, token_id, entry, target, stop, score=None, confidence=None, opportunity_score=None, fee_rate_bps=None):
-        row = {"condition_id": condition_id, "question": question, "direction": direction, "token_id": token_id, "entry": entry, "target": target, "stop": stop, "score": score, "confidence": confidence, "opportunity_score": opportunity_score, "ts_signaled": _now_iso()}
-        # NUEVO (20/12/2026): tasa de comisión del CLOB al emitir la señal (solo auditoría). Si la
-        # migración de fee_rate_bps_at_signal no está aplicada, se reintenta sin ella: la señal NUNCA
-        # se pierde por un dato de auditoría.
-        if fee_rate_bps is not None:
-            try:
-                _with_retry(lambda: self.client.table("polymarket_signals").insert({**row, "fee_rate_bps_at_signal": fee_rate_bps}).execute())
-                return
-            except Exception as e:
-                if "fee_rate_bps_at_signal" not in str(e):
-                    raise
-        _with_retry(lambda: self.client.table("polymarket_signals").insert(row).execute())
+    def record_polymarket_signal(self, condition_id, question, direction, token_id, entry, target, stop, score=None, confidence=None, opportunity_score=None):
+        _with_retry(lambda: self.client.table("polymarket_signals").insert({"condition_id": condition_id, "question": question, "direction": direction, "token_id": token_id, "entry": entry, "target": target, "stop": stop, "score": score, "confidence": confidence, "opportunity_score": opportunity_score, "ts_signaled": _now_iso()}).execute())
 
     def get_open_polymarket_signals(self):
         res = _with_retry(lambda: self.client.table("polymarket_signals").select("*").is_("outcome", "null").execute())

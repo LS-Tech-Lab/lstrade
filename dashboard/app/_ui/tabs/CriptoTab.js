@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState } from "react";
-import { CarouselNav, DimensionTable, EquityCard, GLOSSARY, Glossary, Icon, Info, PerformanceCard, PlainSummary, RowCarousel, RowField, WindowSelect, WithIcons, directionLabel, formatDateTime, formatMoney, formatPnlDollars, formatTime, parseTs, useCarouselNav } from "../shared";
+import { DimensionTable, EquityCard, GLOSSARY, Glossary, Icon, Info, PerformanceCard, PlainSummary, RowCarousel, RowField, WindowSelect, WithIcons, directionLabel, formatDateTime, formatMoney, formatPnlDollars, formatTime, parseTs } from "../shared";
 
 // Traduce los códigos internos (los mismos que usa el motor en Python) a
 // una frase corta y clara — evita que alguien sin contexto tenga que
@@ -120,6 +120,7 @@ function RsiBar({ value }) {
 }
 
 function IndicatorCard({ symbol, snapshot }) {
+  const [open, setOpen] = useState(false);
   if (!snapshot) {
     return (
       <div className="indicator-card">
@@ -131,36 +132,39 @@ function IndicatorCard({ symbol, snapshot }) {
   const isLong = snapshot.trend_bias === "LONG";
   const biasTone = isLong ? "ok" : "fail";
   const freshness = freshnessState(snapshot.ts);
+  // En móvil la tarjeta muestra lo esencial (símbolo, precio, RSI) y el resto
+  // se despliega con "Ver detalle"; en pantallas grandes se ve todo siempre.
   return (
-    <div className={`indicator-card ${freshness.tone === "fail" ? "stale-fail" : freshness.tone === "warn" ? "stale-warn" : ""}`}>
+    <div className={`indicator-card${open ? " open" : ""}`}>
       <div className="indicator-header">
         <div className="indicator-symbol">{symbol}</div>
         <span className={`bias-badge ${biasTone}`}>{isLong ? "▲ Alcista" : "▼ Bajista"}</span>
       </div>
       <div className="indicator-price">
-        {snapshot.price !== null ? `$${Number(snapshot.price).toLocaleString(undefined, { maximumFractionDigits: 6 })}` : "—"}
+        {snapshot.price !== null ? formatMoney(snapshot.price) : "—"}
       </div>
       <div className="indicator-row">
-        <span className="label">RSI (14) <Info text={GLOSSARY.find(([k]) => k === "RSI")[1]} /></span>
+        <span className="label">RSI (14)</span>
         <RsiBar value={snapshot.rsi} />
       </div>
+      <div className="indicator-extra">
       <div className="indicator-mini-grid">
         <div>
-          <span className="label">Momentum <Info text={GLOSSARY.find(([k]) => k === "Momentum")[1]} /></span>
+          <span className="label">Momentum</span>
           <div className={snapshot.momentum >= 0 ? "ok" : "fail"}>
             {snapshot.momentum !== null ? `${(snapshot.momentum * 100).toFixed(2)}%` : "—"}
           </div>
         </div>
         <div>
-          <span className="label">Volatilidad <Info text={GLOSSARY.find(([k]) => k === "Volatilidad")[1]} /></span>
+          <span className="label">Volatilidad</span>
           <div>{snapshot.volatility !== null ? `${(snapshot.volatility * 100).toFixed(2)}%` : "—"}</div>
         </div>
         <div>
-          <span className="label">ATR <Info text={GLOSSARY.find(([k]) => k === "ATR")[1]} /></span>
+          <span className="label">ATR</span>
           <div>{snapshot.atr_pct !== null ? `${snapshot.atr_pct.toFixed(2)}%` : "—"}</div>
         </div>
         <div>
-          <span className="label">Vol. ratio <Info text={GLOSSARY.find(([k]) => k === "Vol. ratio")[1]} /></span>
+          <span className="label">Vol. ratio</span>
           <div>{snapshot.volume_ratio !== null ? `${snapshot.volume_ratio.toFixed(2)}x` : "—"}</div>
         </div>
       </div>
@@ -170,6 +174,10 @@ function IndicatorCard({ symbol, snapshot }) {
         <span className="indicator-ts-sep">·</span>
         {formatTime(parseTs(snapshot.ts))}
       </div>
+      </div>
+      <button type="button" className="indicator-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? "Ocultar detalle" : "Ver detalle"}
+      </button>
     </div>
   );
 }
@@ -280,11 +288,8 @@ function CryptoResolvedTable({ rows }) {
             <RowField label="R-múltiplo" tone={r.r_multiple > 0 ? "ok" : r.r_multiple < 0 ? "fail" : ""}
               value={r.r_multiple !== null && r.r_multiple !== undefined ? `${r.r_multiple >= 0 ? "+" : ""}${r.r_multiple.toFixed(2)}R` : "—"} />
             <RowField label="P&L real" tone={r.pnl_dollars > 0 ? "ok" : r.pnl_dollars < 0 ? "fail" : ""}
-              value={
-                r.pnl_dollars !== null && r.pnl_dollars !== undefined
-                  ? `${formatPnlDollars(r.pnl_dollars)}${r.stake_dollars ? ` (arriesgado ${formatMoney(r.stake_dollars)})` : ""}`
-                  : "—"
-              } />
+              value={r.pnl_dollars !== null && r.pnl_dollars !== undefined ? formatPnlDollars(r.pnl_dollars) : "—"} />
+            <RowField label="Arriesgado" value={r.stake_dollars ? formatMoney(r.stake_dollars) : "—"} />
             <RowField label="Resultado" tone={isWin ? "ok" : "fail"} value={
               <span className={`result-badge ${badgeClass}`}><WithIcons text={badgeText} /></span>
             } />
@@ -303,16 +308,12 @@ function CryptoResolvedTable({ rows }) {
 // del ancho disponible (mobile y escritorio) para que se vea siempre
 // completa y no cortada por la tarjeta vecina asomando al costado;
 // las flechas y los puntos de abajo son la forma de moverse entre ellas.
-function IndicatorCarousel({ symbols, indicatorsBySymbol }) {
-  const { containerRef, active, handleScroll, goTo } = useCarouselNav();
+function IndicatorGrid({ symbols, indicatorsBySymbol }) {
   return (
-    <div className="indicator-carousel">
-      <div className="indicator-carousel-track" ref={containerRef} onScroll={handleScroll}>
-        {symbols.map((symbol) => (
-          <IndicatorCard key={symbol} symbol={symbol} snapshot={indicatorsBySymbol[symbol]} />
-        ))}
-      </div>
-      <CarouselNav count={symbols.length} active={active} goTo={goTo} />
+    <div className="indicator-grid">
+      {symbols.map((symbol) => (
+        <IndicatorCard key={symbol} symbol={symbol} snapshot={indicatorsBySymbol[symbol]} />
+      ))}
     </div>
   );
 }
@@ -396,70 +397,64 @@ export default function CriptoTab({ data, onReload }) {
   });
   return (
     <>
-      <PlainSummary halted={data.halted} haltReason={data.halt_reason} stats={data.stats} label="cripto" />
+      {data.halted && (
+        <div className="stale-banner fail" role="alert">
+          <Icon name="stop" /> <span>Bot en HALT{data.halted_since ? ` desde ${formatDateTime(new Date(data.halted_since))}` : ""}
+          {data.halt_reason ? ` — ${data.halt_reason}` : ""}. No opera hasta un reinicio manual.</span>
+          <ResetHaltButton onReload={onReload} />
+        </div>
+      )}
+      {staleSymbols.length > 0 && (
+        <div className="stale-banner" role="alert">
+          <Icon name="alert" /> <span>{staleSymbols.length > 3 && staleSymbols.length === symbols.length ? `Los ${symbols.length} símbolos` : staleSymbols.join(", ")} no se {staleSymbols.length > 1 ? "actualizan" : "actualiza"} desde hace rato
+          {data.last_cycle
+            ? ` — último ciclo: ${data.last_cycle.status || "?"} (${formatDateTime(new Date(data.last_cycle.ts))}). `
+            : " — puede que el cron externo no esté corriendo. "}
+          {data.last_cycle && data.last_cycle.status === "halted"
+            ? "El ciclo corre pero está en halt."
+            : data.last_cycle && ["error", "exchange_error", "config_error"].includes(data.last_cycle.status)
+              ? "El ciclo está fallando: revisá los logs."
+              : ""}</span>
+        </div>
+      )}
+      {/* En halt el aviso rojo de arriba ya lo dice (y trae el botón de reinicio). */}
+      {!data.halted && <PlainSummary halted={data.halted} haltReason={data.halt_reason} stats={data.stats} label="cripto" />}
+      <WindowSelect byWindow={byWindow} value={selectedWindow} onChange={setSelectedWindow} />
+      <PerformanceCard title={`Rendimiento${selectedWin ? ` — ${selectedWin.label}` : ""}`}
+        emptyMessage="Sin trades cerrados todavía en esta ventana — las métricas aparecen cuando haya resultados reales."
+        statCards={buildCryptoStatCards(selectedWin ? selectedWin.stats : data.stats, true)} />
+      <EquityCard title="Equity"
+        subtitle="Evolución del capital simulado del módulo cripto."
+        points={data.equity}
+        riskContext={data.equity_crypto_drawdown} />
       <div className="card">
-        <h2>Indicadores en vivo</h2>
-        <p className="card-subtitle">Cómo está el mercado ahora mismo para cada símbolo que sigue el bot — no implica que vaya a operar.</p>
-        {data.halted && (
-          <div className="stale-banner" role="alert">
-            <Icon name="stop" /> Bot en HALT{data.halted_since ? ` desde ${formatDateTime(new Date(data.halted_since))}` : ""}
-            {data.halt_reason ? ` — ${data.halt_reason}` : ""}. No opera hasta un reinicio manual.
-            <ResetHaltButton onReload={onReload} />
-          </div>
-        )}
-        {staleSymbols.length > 0 && (
-          <div className="stale-banner" role="alert">
-            <Icon name="alert" /> {staleSymbols.join(", ")} no se {staleSymbols.length > 1 ? "actualizan" : "actualiza"} desde hace rato
-            {data.last_cycle
-              ? ` — último ciclo: ${data.last_cycle.status || "?"} (${formatDateTime(new Date(data.last_cycle.ts))}). `
-              : " — puede que el cron externo no esté corriendo. "}
-            {data.last_cycle && data.last_cycle.status === "halted"
-              ? "El ciclo corre pero está en halt."
-              : data.last_cycle && ["error", "exchange_error", "config_error"].includes(data.last_cycle.status)
-                ? "El ciclo está fallando: revisá los logs."
-                : ""}
-          </div>
-        )}
+        <h2>Mercado ahora</h2>
+        <p className="card-subtitle">Estado actual de cada símbolo que sigue el bot. No implica que vaya a operar; los términos se explican en el glosario, al final.</p>
         {symbols.length > 0 ? (
-          <IndicatorCarousel symbols={symbols} indicatorsBySymbol={indicatorsBySymbol} />
+          <IndicatorGrid symbols={symbols} indicatorsBySymbol={indicatorsBySymbol} />
         ) : (
           <p className="empty">
             Esperando el primer ciclo exitoso — las tarjetas aparecen solas apenas se guarde el primer snapshot.
           </p>
         )}
       </div>
-      <WindowSelect byWindow={byWindow} value={selectedWindow} onChange={setSelectedWindow} />
-      <PerformanceCard title={`Performance — Cripto (trades cerrados${selectedWin ? `, ${selectedWin.label}` : ""})`}
-        emptyMessage="Sin trades cerrados todavía en esta ventana — las métricas aparecen cuando haya resultados reales."
-        statCards={buildCryptoStatCards(selectedWin ? selectedWin.stats : data.stats, true)} />
-      <div className="card">
-        <h2>Performance por confianza</h2>
-        <p className="card-subtitle">No es una probabilidad calculada (Cripto no arma una) — es la confianza 1-5 que le puso el motor a cada trade, agrupada para ver si un número más alto de verdad predice mejor resultado. La columna "confidence" recién se empezó a guardar — va a tardar en llenarse.</p>
-        <DimensionTable byDimension={data.crypto_stats_by_confidence} dimensionLabel="Confianza"
-          emptyMessage="Todavía no hay trades cerrados con confianza registrada — la columna es nueva, se llena con los próximos cierres." />
-      </div>
       <div className="card">
         <h2>Posiciones abiertas</h2>
-        <p className="card-subtitle">Operaciones en modo papel que el bot ya "abrió" y todavía no llegaron a su target ni a su stop.</p>
+        <p className="card-subtitle">Operaciones abiertas que todavía no llegaron a su target ni a su stop.</p>
         <CryptoOpenTable rows={data.crypto_open} />
       </div>
       <div className="card">
         <h2>Historial reciente</h2>
-        <p className="card-subtitle">Los últimos trades ya cerrados (ganaron, perdieron o tocaron stop), con el monto arriesgado y el P&L real.</p>
+        <p className="card-subtitle">Los últimos trades cerrados, con el monto arriesgado y el P&L real.</p>
         <CryptoResolvedTable rows={data.crypto_resolved} />
       </div>
-      <EquityCard title="Equity — Cripto"
-        subtitle="Evolución del capital simulado de este módulo a lo largo del tiempo (arranca en $20)."
-        points={data.equity}
-        riskContext={data.equity_crypto_drawdown} />
       <div className="card">
         <h2>Bitácora de decisiones</h2>
-        <p className="card-subtitle">Cada vez que el bot detecta una señal, queda registrado acá qué decidió hacer con ella.</p>
+        <p className="card-subtitle">Cada señal detectada y qué decidió hacer el bot con ella.</p>
         <RowCarousel
           items={data.decisions}
           keyExtractor={(d) => d.id}
           emptyMessage="Todavía no hay decisiones registradas."
-          maxDots={8}
           renderFields={(d) => (
             <>
               <RowField label="Fecha" value={formatDateTime(parseTs(d.ts))} />
@@ -473,6 +468,12 @@ export default function CriptoTab({ data, onReload }) {
             </>
           )}
         />
+      </div>
+      <div className="card">
+        <h2>Rendimiento por confianza</h2>
+        <p className="card-subtitle">La confianza (1–5) que el motor asignó a cada trade, agrupada para ver si un valor más alto predice mejor resultado. No es una probabilidad calculada.</p>
+        <DimensionTable byDimension={data.crypto_stats_by_confidence} dimensionLabel="Confianza"
+          emptyMessage="Todavía no hay trades cerrados con confianza registrada — la columna es nueva, se llena con los próximos cierres." />
       </div>
       <Glossary />
     </>

@@ -451,6 +451,19 @@ de raíz sin depender de VPN en tu propia conexión.
 
 ## Cambios recientes
 
+- **Rediseño del dashboard** (`dashboard/` — 18/12/2026): interfaz minimalista y legible, con tema claro y
+  oscuro (sigue al sistema; botón en la cabecera, se recuerda la elección). Una sola tipografía (Inter variable,
+  autoalojada) con cifras tabulares, color solo con significado (verde gana / rojo pierde / ámbar atención),
+  superficies planas y contraste ≥ 4,5:1 en ambos temas. **Información a la vista:** las listas ya no son
+  carruseles de un registro por vez sino tablas reales (en móvil, cada fila es una tarjeta "etiqueta: valor",
+  con "Mostrar más"); los 14 símbolos se ven a la vez en una grilla (en móvil, con detalle plegable); la pestaña
+  Cripto ordena avisos → resumen → rendimiento → equity → mercado → posiciones → historial → bitácora. Gráfico de
+  equity rehecho (ejes con decimales, etiquetas sin deformar, punto y tooltip, navegable con teclado) y el texto
+  de títulos y subtítulos acortado. Cabecera con estado y "Actualizado hace…", pestañas subrayadas y fijas al
+  hacer scroll, avisos de halt con el botón de reinicio dentro. Verificado con axe-core (0 violaciones en login y
+  las 3 pestañas, ambos temas, escritorio y móvil) y pruebas en navegador (teclado, tema, tablas, móvil, sin
+  scroll horizontal desde 320 px). Dependencias: se reemplazan `@fontsource/jetbrains-mono` y
+  `@fontsource/archivo-black` por `@fontsource-variable/inter`.
 - **Corregido + Nuevo** (`app.py`, `supabase_db.py`, `risk_manager.py`, `schema.sql`, `dashboard/` — 15/12/2026):
   el aviso "los símbolos no se actualizan, revisá el cron" no era el cron: el bot estaba en **halt**
   desde el 23/11 (drawdown 15.7% > 15%) y en halt (o esperando aprobación) `run_cycle` retornaba antes

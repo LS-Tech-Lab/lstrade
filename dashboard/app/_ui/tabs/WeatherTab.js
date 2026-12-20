@@ -107,16 +107,16 @@ export default function WeatherTab({ data }) {
     <>
       <PlainSummary halted={false} stats={data.weather_stats} label="clima" />
       <WindowSelect byWindow={byWindow} value={selectedWindow} onChange={setSelectedWindow} />
-      <PerformanceCard title={`Performance — Clima (señales resueltas${selectedWin ? `, ${selectedWin.label}` : ""})`}
+      <PerformanceCard title={`Rendimiento — Clima${selectedWin ? `, ${selectedWin.label}` : ""}`}
         subtitle={'Simulando comprar "SI" al precio de mercado del momento de la señal, $1 nocional por operación.'}
         emptyMessage="Sin señales de clima resueltas todavía — las métricas aparecen cuando el mercado cierre y se pueda comparar con el resultado real."
         statCards={buildWeatherStatCards(selectedWin ? selectedWin.stats : data.weather_stats)} />
       <CalibrationCard title="Calibración — Clima"
-        subtitle="Agrupa las señales por el % de probabilidad que les calculó el modelo, y compara contra cuántas veces resolvió 'sí' de verdad ese rango. Si el modelo estuviera bien calibrado, las dos columnas deberían quedar parecidas."
+        subtitle="Agrupa las señales por la probabilidad que calculó el modelo y la compara con cuántas veces resolvió 'sí' ese rango. Si está bien calibrado, ambas coinciden."
         emptyMessage="Todavía no hay suficientes señales de clima con resultado real (sí/no) para calibrar — los stop-loss no cuentan acá porque no sabemos si el bucket elegido hubiera resuelto 'sí' o 'no' en la realidad."
         calibration={selectedWin ? selectedWin.calibration : data.weather_calibration} />
       <EquityCard title="Equity — Clima"
-        subtitle="Evolución del capital simulado de este módulo a lo largo del tiempo (arranca en $20)."
+        subtitle="Evolución del capital simulado del módulo."
         points={data.equity_weather} />
       <div className="card">
         <h2>Señales abiertas ({data.weather_open?.length || 0})</h2>

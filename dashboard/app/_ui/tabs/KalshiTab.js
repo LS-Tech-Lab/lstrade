@@ -204,7 +204,7 @@ export default function KalshiTab({ data }) {
       </div>
 
       <WindowSelect byWindow={byWindow} value={selectedWindow} onChange={setSelectedWindow} />
-      <PerformanceCard title={`Performance — Kalshi${selectedWin ? ` (${selectedWin.label})` : ""}`}
+      <PerformanceCard title={`Rendimiento — Kalshi${selectedWin ? ` · ${selectedWin.label}` : ""}`}
         subtitle="Retorno por dólar apostado, con la comisión incluida. Lo clave es «Real − prometido»: si queda negativo de forma sostenida, el modelo no tiene ventaja."
         emptyMessage="Sin señales de Kalshi resueltas todavía — las métricas aparecen cuando Kalshi liquide los primeros mercados."
         statCards={buildKalshiStatCards(stats)} />

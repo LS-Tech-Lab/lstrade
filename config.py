@@ -622,17 +622,6 @@ class Config:
     # los saltos reales de Polymarket.
     MAX_LOSS_R = _float("MAX_LOSS_R", 2.0)
 
-    # NUEVO (20/12/2026): comisión taker de deportes de Polymarket en el P&L simulado
-    # (fee por acción = rate * p * (1-p)). Antes el equity del módulo era bruto. Con 7,539
-    # señales (entry >= 0.50, stop/target): E = +0.200R bruto -> +0.107R con rate 0.05
-    # (entrada + stop taker, target maker). La tasa 0.05 viene de fuentes secundarias
-    # (igual que MLB_TAKER_FEE_RATE) y NO está verificada en la doc oficial: por eso
-    # tambien se guarda fee_rate_bps_at_signal (consulta al CLOB) para contrastarla.
-    # Poner POLYMARKET_TAKER_FEE_RATE=0 vuelve al comportamiento anterior (equity bruto).
-    POLYMARKET_TAKER_FEE_RATE = _float("POLYMARKET_TAKER_FEE_RATE", 0.05)
-    POLYMARKET_FEE_ON_TARGET_EXIT = _bool("POLYMARKET_FEE_ON_TARGET_EXIT", False)
-    POLYMARKET_RECORD_FEE_RATE = _bool("POLYMARKET_RECORD_FEE_RATE", True)
-
     # AUDITORÍA (09/09/2026, pedido del usuario -- backtest de calibración
     # sobre 51 señales de MLB ya resueltas): el modelo de estimate_win_probability()
     # está BIEN calibrado en 30-60% de probabilidad (44.4% predicho -> 44.4%

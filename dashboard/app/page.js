@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { parseTs } from "./_ui/shared";
+import { Icon, parseTs } from "./_ui/shared";
 import CriptoTab from "./_ui/tabs/CriptoTab";
 
 const KalshiTab = dynamic(() => import("./_ui/tabs/KalshiTab"), { loading: () => <TabSkeleton /> });
@@ -94,6 +94,29 @@ function DashboardSkeleton() {
       <div className="skeleton skeleton-tabs" />
       <TabSkeleton />
     </div>
+  );
+}
+
+// Alterna claro/oscuro y recuerda la elección. Sin elección guardada se usa la
+// preferencia del sistema (el script de layout.js aplica la guardada antes de
+// pintar para evitar el destello).
+function ThemeToggle() {
+  const [theme, setTheme] = useState("dark");
+  useEffect(() => {
+    const t = document.documentElement.dataset.theme;
+    setTheme(t === "light" || t === "dark" ? t : window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  }, []);
+  function toggle() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("theme", next); } catch { /* sin almacenamiento: solo dura la sesión */ }
+  }
+  const label = theme === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro";
+  return (
+    <button type="button" className="icon-btn" onClick={toggle} aria-label={label} title={label}>
+      <Icon name={theme === "dark" ? "sun" : "moon"} size={18} />
+    </button>
   );
 }
 
@@ -263,15 +286,19 @@ export default function Dashboard() {
   return (
     <main className="wrap">
       <div className="header">
-        <div>
-          <h1>Trader IA 24/7</h1>
-          <p className="header-subtitle">Panel de control del bot — operaciones en cripto y mercados de predicción</p>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true"><Icon name="trend" size={18} /></span>
+          <div>
+            <h1>Trader IA 24/7</h1>
+            <p className="header-subtitle">Cripto y mercados de predicción</p>
+          </div>
         </div>
-        <div className="header-status">
+        <div className="header-actions">
           <span className={`status ${data.halted ? "halted" : "online"}`}>
-            {data.halted ? `Detenido — ${data.halt_reason}` : "Sistema en línea"}
+            {data.halted ? "Detenido" : "En línea"}
           </span>
           <FreshnessBadge updatedAt={updatedAt} failing={!!error} />
+          <ThemeToggle />
         </div>
       </div>
       {error && (
