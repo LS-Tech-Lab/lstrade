@@ -203,6 +203,34 @@ class PolymarketClient:
             log.warning(f"Error fetching order book for token {token_id}: {e}")
             return None
 
+    def fetch_fee_rate_bps(self, token_id, timeout=6):
+        """NUEVO (20/12/2026): tasa de comisión (bps) que el CLOB reporta para ese token
+        (GET /fee-rate?token_id=..., el mismo dato que usa getFeeRateBps del SDK de pmxt).
+        Solo se REGISTRA (fee_rate_bps_at_signal) para contrastar POLYMARKET_TAKER_FEE_RATE;
+        el P&L no depende de este valor. Parseo tolerante porque la forma exacta de la
+        respuesta no se pudo verificar desde el sandbox: acepta base_fee / baseFee /
+        fee_rate_bps / feeRateBps. Devuelve float o None (cualquier falla = None, nunca lanza)."""
+        try:
+            resp = self.session.get(f"{CLOB_API}/fee-rate", params={"token_id": token_id}, timeout=timeout)
+            resp.raise_for_status()
+            return self._parse_fee_rate_bps(resp.json())
+        except Exception as e:
+            log.info(f"No se pudo leer la tasa de comisión del token {token_id}: {e}")
+            return None
+
+    @staticmethod
+    def _parse_fee_rate_bps(payload):
+        if not isinstance(payload, dict):
+            return None
+        for key in ("base_fee", "baseFee", "fee_rate_bps", "feeRateBps"):
+            if key in payload and payload[key] is not None:
+                try:
+                    value = float(payload[key])
+                except (TypeError, ValueError):
+                    return None
+                return value if value >= 0 else None
+        return None
+
     def fetch_order_book_snapshot(self, token_id, timeout=15):
         """Como fetch_order_book_liquidity, pero además del notional total
         devuelve el mejor ask y el mejor bid reales del book.
