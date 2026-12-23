@@ -13,6 +13,7 @@ from db import Database
 from polymarket_client import PolymarketClient
 from telegram_notifier import TelegramNotifier
 from risk_manager import calculate_stake, module_drawdown_mult, clamp_r_multiple
+from polymarket_fees import net_r_multiple
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 log = logging.getLogger("polymarket_track_results")
@@ -201,6 +202,20 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
             history = history_by_signal_id.get(sig["id"], [])
             current_price = history[-1]["p"] if history else None
 
+        # NUEVO (23/12/2026): extremos de precio por señal abierta (máx/mín del punto medio), para
+        # poder backtestear reglas tipo "asegurar ganancia al +10%". Solo se escribe cuando el extremo
+        # se mueve >= 1 centavo, para no inflar las llamadas a la base.
+        if current_price is not None:
+            prev_max = sig.get("max_price_seen") if sig.get("max_price_seen") is not None else sig["entry"]
+            prev_min = sig.get("min_price_seen") if sig.get("min_price_seen") is not None else sig["entry"]
+            new_max = current_price if current_price >= prev_max + 0.01 else None
+            new_min = current_price if current_price <= prev_min - 0.01 else None
+            if new_max is not None or new_min is not None:
+                try:
+                    db.update_polymarket_price_extremes(sig["id"], new_max, new_min)
+                except Exception as e:  # auditoría: nunca debe frenar la detección de stop/target
+                    log.info(f"Extremos de precio no guardados para la señal {sig['id']}: {e}")
+
         hit_target = current_price is not None and current_price >= sig["target"]
         hit_stop = current_price is not None and current_price <= sig["stop"]
 
@@ -236,7 +251,11 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
                 stop_distance = abs(sig["entry"] - sig["stop"])
                 pnl_dollars = None
                 if stop_distance > 0:
-                    r_multiple = (final_price - sig["entry"]) / stop_distance
+                    # NUEVO (20/12/2026): R neto de comisión taker (ver polymarket_fees.py); el tope
+                    # MAX_LOSS_R se aplica DESPUÉS de restarla.
+                    r_multiple = net_r_multiple(sig["entry"], final_price, stop_distance,
+                                                getattr(config, "POLYMARKET_TAKER_FEE_RATE", 0.0), late_outcome,
+                                                getattr(config, "POLYMARKET_FEE_ON_TARGET_EXIT", False))
                     # NUEVO (28/09/2026): pérdida máxima por señal, ver Config.MAX_LOSS_R.
                     r_multiple = clamp_r_multiple(r_multiple, getattr(config, "MAX_LOSS_R", 2.0))
                     risk_pct = getattr(config, "RISK_PCT_PER_TRADE", 1.0)
@@ -305,7 +324,10 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
         stop_distance = abs(sig["entry"] - sig["stop"])
         pnl_dollars = None
         if stop_distance > 0:
-            r_multiple = (exit_price - sig["entry"]) / stop_distance
+            # NUEVO (20/12/2026): R neto de comisión taker (ver polymarket_fees.py).
+            r_multiple = net_r_multiple(sig["entry"], exit_price, stop_distance,
+                                        getattr(config, "POLYMARKET_TAKER_FEE_RATE", 0.0), outcome,
+                                        getattr(config, "POLYMARKET_FEE_ON_TARGET_EXIT", False))
             # NUEVO (28/09/2026): pérdida máxima por señal, ver Config.MAX_LOSS_R.
             r_multiple = clamp_r_multiple(r_multiple, getattr(config, "MAX_LOSS_R", 2.0))
             risk_pct = getattr(config, "RISK_PCT_PER_TRADE", 1.0)

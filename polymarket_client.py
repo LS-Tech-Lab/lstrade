@@ -203,6 +203,46 @@ class PolymarketClient:
             log.warning(f"Error fetching order book for token {token_id}: {e}")
             return None
 
+    def fetch_market_fee_details(self, condition_id, timeout=6):
+        """NUEVO (23/12/2026): parámetros de comisión DEL MERCADO desde el CLOB
+        (GET /clob-markets/{condition_id}, campo `fd` = {r: tasa, e: exponente, to: solo takers},
+        y `tbf` = comisión base taker en bps). Sustituye a /fee-rate, que devuelve un parámetro de
+        firma de órdenes (1000 bps en las 48 señales medidas) y no la comisión efectiva.
+        Solo se REGISTRA para contrastar POLYMARKET_TAKER_FEE_RATE; el P&L no depende de esto.
+        Devuelve {"rate","exponent","taker_only","taker_base_fee_bps"} (valores None si faltan) o
+        None ante cualquier falla. Nunca lanza."""
+        try:
+            resp = self.session.get(f"{CLOB_API}/clob-markets/{condition_id}", timeout=timeout)
+            resp.raise_for_status()
+            return self._parse_fee_details(resp.json())
+        except Exception as e:
+            log.info(f"No se pudo leer la comisión del mercado {condition_id}: {e}")
+            return None
+
+    @staticmethod
+    def _parse_fee_details(payload):
+        if not isinstance(payload, dict):
+            return None
+
+        def num(v):
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                return None
+            return v if v >= 0 else None
+
+        fd = payload.get("fd")
+        fd = fd if isinstance(fd, dict) else {}
+        out = {
+            "rate": num(fd.get("r")),
+            "exponent": num(fd.get("e")),
+            "taker_only": fd.get("to") if isinstance(fd.get("to"), bool) else None,
+            "taker_base_fee_bps": num(payload.get("tbf")),
+        }
+        if all(out[k] is None for k in ("rate", "exponent", "taker_base_fee_bps")):
+            return None
+        return out
+
     def fetch_order_book_snapshot(self, token_id, timeout=15):
         """Como fetch_order_book_liquidity, pero además del notional total
         devuelve el mejor ask y el mejor bid reales del book.

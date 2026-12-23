@@ -57,60 +57,164 @@ def test_loss_cap_applies_after_fee():
     assert clamp_r_multiple(fees.net_r_multiple(0.6, 0.35, 0.10, 0.05, "stop"), 2.0) == -2.0
 
 
-@pytest.mark.parametrize("payload,expected", [
-    ({"base_fee": 0}, 0.0), ({"base_fee": "200"}, 200.0), ({"baseFee": 30}, 30.0),
-    ({"fee_rate_bps": 50}, 50.0), ({"feeRateBps": "7.5"}, 7.5),
-    ({"base_fee": -1}, None), ({"base_fee": "abc"}, None), ({}, None), ([], None), (None, None),
-])
-def test_parse_fee_rate_bps(payload, expected):
-    assert PolymarketClient._parse_fee_rate_bps(payload) == expected
+FULL = {"fd": {"r": 0.05, "e": 1, "to": True}, "tbf": 0}
 
 
-def test_fetch_fee_rate_never_raises():
+def test_parse_fee_details_full():
+    assert PolymarketClient._parse_fee_details(FULL) == {"rate": 0.05, "exponent": 1.0, "taker_only": True, "taker_base_fee_bps": 0.0}
+
+
+@pytest.mark.parametrize("payload", [None, [], {}, {"fd": None}, {"fd": {}}, {"fd": {"r": "abc"}}, {"fd": {"r": -1}}, "x"])
+def test_parse_fee_details_invalid(payload):
+    assert PolymarketClient._parse_fee_details(payload) is None
+
+
+def test_parse_fee_details_partial():
+    assert PolymarketClient._parse_fee_details({"tbf": 25}) == {"rate": None, "exponent": None, "taker_only": None, "taker_base_fee_bps": 25.0}
+    assert PolymarketClient._parse_fee_details({"fd": {"r": 0.03}})["rate"] == 0.03
+
+
+def test_fetch_fee_details_never_raises():
     c = PolymarketClient.__new__(PolymarketClient)
     class S:
         def get(self, *a, **k): raise RuntimeError("red caída")
     c.session = S()
-    assert c.fetch_fee_rate_bps("tok") is None
+    assert c.fetch_market_fee_details("0xabc") is None
 
 
-def test_fetch_fee_rate_ok():
+def test_fetch_fee_details_ok_and_url():
     c = PolymarketClient.__new__(PolymarketClient)
     class R:
         def raise_for_status(self): pass
-        def json(self): return {"base_fee": 25}
+        def json(self): return FULL
     class S:
-        def get(self, url, params=None, timeout=None):
-            assert url.endswith("/fee-rate") and params == {"token_id": "tok"}
+        def get(self, url, timeout=None):
+            assert url.endswith("/clob-markets/0xabc")
             return R()
     c.session = S()
-    assert c.fetch_fee_rate_bps("tok") == 25.0
+    assert c.fetch_market_fee_details("0xabc")["rate"] == 0.05
 
 
 class FakeTable:
-    def __init__(self, fail_with_col): self.rows, self.fail = [], fail_with_col
+    """Falla si el insert trae alguna de las columnas indicadas (migración ausente)."""
+    def __init__(self, missing=()):
+        self.rows, self.missing, self.patches = [], missing, []
     def insert(self, row):
-        self.row = row; return self
+        self.row = row; self.op = "insert"; return self
+    def update(self, patch):
+        self.patch = patch; self.op = "update"; return self
+    def eq(self, col, val):
+        return self
     def execute(self):
-        if self.fail and "fee_rate_bps_at_signal" in self.row:
-            raise Exception('column "fee_rate_bps_at_signal" does not exist')
+        if self.op == "update":
+            self.patches.append(self.patch); return
+        for c in self.missing:
+            if c in self.row:
+                raise Exception(f'column "{c}" does not exist')
         self.rows.append(self.row)
 
 
-def _db(fail):
-    d = supabase_db.SupabaseDatabase.__new__(supabase_db.SupabaseDatabase) if hasattr(supabase_db, "SupabaseDatabase") else None
-    t = FakeTable(fail)
+def _db(missing=()):
+    d = supabase_db.SupabaseDatabase.__new__(supabase_db.SupabaseDatabase)
+    t = FakeTable(missing)
     d.client = SimpleNamespace(table=lambda name: t)
     return d, t
 
 
-def test_record_signal_with_and_without_migration():
-    d, t = _db(False)
-    d.record_polymarket_signal("c", "q", "YES", "tok", 0.6, 0.75, 0.5, fee_rate_bps=25)
-    assert t.rows[-1]["fee_rate_bps_at_signal"] == 25
-    d, t = _db(True)  # migración ausente -> reintenta sin la columna
-    d.record_polymarket_signal("c", "q", "YES", "tok", 0.6, 0.75, 0.5, fee_rate_bps=25)
-    assert "fee_rate_bps_at_signal" not in t.rows[-1]
-    d, t = _db(False)  # sin tasa -> no manda la columna
+DETAILS = {"rate": 0.05, "exponent": 1.0, "taker_only": True, "taker_base_fee_bps": 0.0}
+
+
+def test_record_signal_full():
+    d, t = _db()
+    d.record_polymarket_signal("c", "q", "YES", "tok", 0.6, 0.75, 0.5, fee_details=DETAILS)
+    r = t.rows[-1]
+    assert r["fee_rate_r"] == 0.05 and r["fee_exponent"] == 1.0 and r["taker_base_fee_bps"] == 0.0
+    assert r["max_price_seen"] == 0.6 and r["min_price_seen"] == 0.6
+
+
+def test_record_signal_without_fee_migration():
+    d, t = _db(("fee_rate_r", "fee_exponent", "taker_base_fee_bps"))
+    d.record_polymarket_signal("c", "q", "YES", "tok", 0.6, 0.75, 0.5, fee_details=DETAILS)
+    r = t.rows[-1]
+    assert "fee_rate_r" not in r and r["max_price_seen"] == 0.6
+
+
+def test_record_signal_without_any_audit_migration():
+    d, t = _db(("fee_rate_r", "fee_exponent", "taker_base_fee_bps", "max_price_seen", "min_price_seen"))
+    d.record_polymarket_signal("c", "q", "YES", "tok", 0.6, 0.75, 0.5, fee_details=DETAILS)
+    r = t.rows[-1]
+    assert "max_price_seen" not in r and r["entry"] == 0.6   # la señal se guarda igual
+
+
+def test_record_signal_no_details():
+    d, t = _db()
     d.record_polymarket_signal("c", "q", "YES", "tok", 0.6, 0.75, 0.5)
-    assert "fee_rate_bps_at_signal" not in t.rows[-1]
+    assert "fee_rate_r" not in t.rows[-1]
+
+
+def test_record_signal_real_error_still_raises():
+    d, t = _db()
+    t.execute = lambda: (_ for _ in ()).throw(Exception("network down"))
+    with pytest.raises(Exception, match="network down"):
+        d.record_polymarket_signal("c", "q", "YES", "tok", 0.6, 0.75, 0.5, fee_details=DETAILS)
+
+
+def test_update_extremes_patch_and_never_raises():
+    d, t = _db()
+    d.update_polymarket_price_extremes(5, 0.70, None)
+    assert t.patches[-1] == {"max_price_seen": 0.70}
+    d.update_polymarket_price_extremes(5, None, None)
+    assert len(t.patches) == 1                      # nada que guardar
+    t.execute = lambda: (_ for _ in ()).throw(Exception("boom"))
+    d.update_polymarket_price_extremes(5, 0.8, 0.4)  # no lanza
+
+
+# ---- seguimiento: extremos de precio
+import polymarket_track_results as trk
+
+
+class ExtDB:
+    def __init__(self): self.resolved, self.ext = [], []
+    def resolve_polymarket_signal(self, *a, **k): self.resolved.append((a, k)); return True
+    def apply_r_multiple_pnl(self, *a, **k): return 20.0
+    def last_equity(self, module="crypto"): return 20.0
+    def peak_equity_window(self, module="crypto", days=7.0): return 20.0
+    def update_polymarket_price_extremes(self, sid, mx, mn): self.ext.append((sid, mx, mn))
+
+
+class ExtClient:
+    def __init__(self, bid, ask): self.book = {"best_bid": bid, "best_ask": ask, "liquidity": 9999}
+    def fetch_order_book_snapshot(self, token_id, timeout=None): return self.book
+    def fetch_price_history(self, *a, **k): return []
+    def fetch_clob_market(self, cid): return None
+    def fetch_order_book_liquidity(self, t): return 9999
+
+
+def _sig(**o):
+    s = {"id": 11, "token_id": "t", "condition_id": "c", "direction": "YES", "question": "A vs. B",
+         "entry": 0.60, "target": 0.90, "stop": 0.40}
+    s.update(o); return s
+
+
+def _track(sig, bid, ask):
+    db = ExtDB()
+    trk.check_open_signals(db, ExtClient(bid, ask), SimpleNamespace(enabled=False), Config, open_signals=[sig])
+    return db
+
+
+def test_tracking_saves_new_max_and_min():
+    assert _track(_sig(), 0.65, 0.67).ext == [(11, pytest.approx(0.66), None)]          # +6c sobre el entry
+    assert _track(_sig(), 0.51, 0.53).ext == [(11, None, pytest.approx(0.52))]          # -8c
+
+
+def test_tracking_ignores_small_moves_and_respects_stored_extremes():
+    assert _track(_sig(), 0.595, 0.605).ext == []                                        # <1c
+    assert _track(_sig(max_price_seen=0.70), 0.65, 0.67).ext == []                       # no supera el máximo previo
+
+
+def test_tracking_extremes_failure_does_not_block_resolution():
+    class BoomDB(ExtDB):
+        def update_polymarket_price_extremes(self, *a): raise RuntimeError("db caída")
+    db = BoomDB()
+    trk.check_open_signals(db, ExtClient(0.30, 0.34), SimpleNamespace(enabled=False), Config, open_signals=[_sig()])
+    assert db.resolved                                                                   # el stop igual se resolvió

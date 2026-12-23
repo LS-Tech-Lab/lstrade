@@ -293,10 +293,16 @@ def run_polymarket_cycle(config, client, notifier, state_store, db=None, top_n=N
 
         if db is not None and signal.get("trade_plan") and token_id:
             tp = signal["trade_plan"]
+            # NUEVO (23/12/2026): parámetros de comisión del mercado en el CLOB (solo auditoría, ver
+            # PolymarketClient.fetch_market_fee_details). Con poco tiempo restante se omite.
+            fee_details = None
+            if getattr(config, "POLYMARKET_RECORD_FEE_RATE", True):
+                fee_details = client.fetch_market_fee_details(condition_id)
             db.record_polymarket_signal(
                 condition_id, signal["market"]["question"], signal["direction"], token_id,
                 tp["entry"], tp["target"], tp["stop"],
                 score=signal.get("score"), confidence=signal.get("confidence"),
+                fee_details=fee_details,
             )
 
         time.sleep(0.5)
@@ -505,10 +511,16 @@ def run_polymarket_cycle_serverless(config, client, notifier, db, state_store,
 
         if db is not None and signal.get("trade_plan") and token_id:
             tp = signal["trade_plan"]
+            # NUEVO (23/12/2026): parámetros de comisión del mercado en el CLOB (solo auditoría, ver
+            # PolymarketClient.fetch_market_fee_details). Con poco tiempo restante se omite.
+            fee_details = None
+            if getattr(config, "POLYMARKET_RECORD_FEE_RATE", True) and time_left() > 1.5:
+                fee_details = client.fetch_market_fee_details(condition_id, timeout=min(request_timeout, max(1.0, time_left() - 0.5)))
             db.record_polymarket_signal(
                 condition_id, signal["market"]["question"], signal["direction"], token_id,
                 tp["entry"], tp["target"], tp["stop"],
                 score=signal.get("score"), confidence=signal.get("confidence"),
+                fee_details=fee_details,
             )
         sent += 1
 

@@ -553,7 +553,10 @@ class Database:
         return [dict(r) for r in rows]
 
     # NUEVO: Tracking de resultados de señales de Polymarket
-    def record_polymarket_signal(self, condition_id, question, direction, token_id, entry, target, stop, score=None, confidence=None, opportunity_score=None):
+    def update_polymarket_price_extremes(self, signal_id, max_price=None, min_price=None):
+        return None  # solo se guarda en Supabase (auditoría)
+
+    def record_polymarket_signal(self, condition_id, question, direction, token_id, entry, target, stop, score=None, confidence=None, opportunity_score=None, fee_details=None):
         self.conn.execute(
             """INSERT INTO polymarket_signals
             (condition_id, question, direction, token_id, entry, target, stop, ts_signaled, score, confidence, opportunity_score)

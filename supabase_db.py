@@ -650,8 +650,40 @@ class SupabaseDatabase:
             }
         return result
 
-    def record_polymarket_signal(self, condition_id, question, direction, token_id, entry, target, stop, score=None, confidence=None, opportunity_score=None):
-        _with_retry(lambda: self.client.table("polymarket_signals").insert({"condition_id": condition_id, "question": question, "direction": direction, "token_id": token_id, "entry": entry, "target": target, "stop": stop, "score": score, "confidence": confidence, "opportunity_score": opportunity_score, "ts_signaled": _now_iso()}).execute())
+    def record_polymarket_signal(self, condition_id, question, direction, token_id, entry, target, stop, score=None, confidence=None, opportunity_score=None, fee_details=None):
+        row = {"condition_id": condition_id, "question": question, "direction": direction, "token_id": token_id, "entry": entry, "target": target, "stop": stop, "score": score, "confidence": confidence, "opportunity_score": opportunity_score, "ts_signaled": _now_iso(), "max_price_seen": entry, "min_price_seen": entry}
+        extra = {}
+        if fee_details:
+            extra = {k: v for k, v in {"fee_rate_r": fee_details.get("rate"), "fee_exponent": fee_details.get("exponent"), "taker_base_fee_bps": fee_details.get("taker_base_fee_bps")}.items() if v is not None}
+        # NUEVO (23/12/2026): campos de auditoría (comisión del mercado, extremos de precio). Si falta
+        # alguna migración se reintenta con menos campos: la señal NUNCA se pierde por un dato de auditoría.
+        audit_cols = ("fee_rate_r", "fee_exponent", "taker_base_fee_bps", "max_price_seen", "min_price_seen")
+        base = {k: v for k, v in row.items() if k not in ("max_price_seen", "min_price_seen")}
+        attempts = [{**row, **extra}] if extra else []
+        attempts += [row, base]
+        for i, payload in enumerate(attempts):
+            try:
+                _with_retry(lambda payload=payload: self.client.table("polymarket_signals").insert(payload).execute())
+                return
+            except Exception as e:
+                if i == len(attempts) - 1 or not any(c in str(e) for c in audit_cols):
+                    raise
+
+    def update_polymarket_price_extremes(self, signal_id, max_price=None, min_price=None):
+        """NUEVO (23/12/2026): guarda el máximo/mínimo de punto medio visto mientras la señal está
+        abierta (para backtestear reglas de asegurar ganancia). Auditoría: nunca lanza."""
+        patch = {}
+        if max_price is not None:
+            patch["max_price_seen"] = max_price
+        if min_price is not None:
+            patch["min_price_seen"] = min_price
+        if not patch:
+            return
+        try:
+            _with_retry(lambda: self.client.table("polymarket_signals").update(patch).eq("id", signal_id).execute())
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).info("No se pudo guardar extremos de precio de la señal %s: %s", signal_id, e)
 
     def get_open_polymarket_signals(self):
         res = _with_retry(lambda: self.client.table("polymarket_signals").select("*").is_("outcome", "null").execute())

@@ -586,3 +586,31 @@ create or replace view crypto_trade_excursions with (security_invoker = true) as
 select id, symbol, direction, setup_type, outcome, r_multiple, mfe_r, mae_r, btc_bias, btc_momentum,
   ts_opened, ts_closed, extract(epoch from (ts_closed - ts_opened)) / 3600.0 as horas
 from closed_trades where mfe_r is not null;
+
+-- NUEVO (20/12/2026): comisión taker de Polymarket. fee_rate_bps_at_signal = tasa que reporta el CLOB
+-- (GET /fee-rate) al emitir la señal, solo auditoría. polymarket_net_r = R bruto y comisión estimada
+-- (rate 0.05: entrada taker + stop taker; target maker) para el análisis neto. Ya aplicada vía MCP.
+alter table public.polymarket_signals add column if not exists fee_rate_bps_at_signal double precision;
+
+create or replace view public.polymarket_net_r as
+select
+  s.id, s.ts_signaled, s.ts_resolved, s.outcome, s.entry, s.stop, s.target, s.exit_price,
+  s.fee_rate_bps_at_signal,
+  (s.exit_price - s.entry) / nullif(s.entry - s.stop, 0) as r_gross,
+  0.05 * s.entry * (1 - s.entry) / nullif(s.entry - s.stop, 0) as fee_r_entry_005,
+  case when s.outcome = 'stop'
+       then 0.05 * s.exit_price * (1 - s.exit_price) / nullif(s.entry - s.stop, 0)
+       else 0 end as fee_r_exit_taker_005
+from public.polymarket_signals s
+where s.outcome in ('stop', 'target') and s.exit_price is not null and s.entry > s.stop;
+
+-- NUEVO (23/12/2026): comisión del mercado (CLOB GET /clob-markets/{condition_id}, campo fd = {r, e, to}; tbf)
+-- y extremos de precio (punto medio) mientras la señal está abierta, para backtestear reglas de
+-- "asegurar ganancia". fee_rate_bps_at_signal (20/12) queda sin uso: /fee-rate devuelve un parámetro de firma
+-- (1000 bps en las 48 señales medidas), no la comisión efectiva. Ya aplicada vía MCP.
+alter table public.polymarket_signals
+  add column if not exists fee_rate_r double precision,
+  add column if not exists fee_exponent double precision,
+  add column if not exists taker_base_fee_bps double precision,
+  add column if not exists max_price_seen double precision,
+  add column if not exists min_price_seen double precision;
