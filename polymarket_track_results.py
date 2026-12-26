@@ -13,7 +13,7 @@ from db import Database
 from polymarket_client import PolymarketClient
 from telegram_notifier import TelegramNotifier
 from risk_manager import calculate_stake, module_drawdown_mult, clamp_r_multiple
-from polymarket_fees import net_r_multiple
+from polymarket_fees import net_r_multiple, accounting_exit_price
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 log = logging.getLogger("polymarket_track_results")
@@ -319,13 +319,16 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
                                             observed_exit_price=current_price, observed_exit_bid=observed_bid):
             continue  # otra invocación ya la había resuelto
 
+        fill_price = accounting_exit_price(exit_price, observed_bid,
+                                           getattr(config, "POLYMARKET_ACCOUNT_AT_OBSERVED_BID", False))
         # AUDITORÍA (07/09/2026): ver comentario equivalente más arriba
         # (rama de cierre tardío sin cruce detectado a tiempo).
         stop_distance = abs(sig["entry"] - sig["stop"])
         pnl_dollars = None
         if stop_distance > 0:
             # NUEVO (20/12/2026): R neto de comisión taker (ver polymarket_fees.py).
-            r_multiple = net_r_multiple(sig["entry"], exit_price, stop_distance,
+            # NUEVO (25/12/2026): se contabiliza con el bid observado (ver accounting_exit_price).
+            r_multiple = net_r_multiple(sig["entry"], fill_price, stop_distance,
                                         getattr(config, "POLYMARKET_TAKER_FEE_RATE", 0.0), outcome,
                                         getattr(config, "POLYMARKET_FEE_ON_TARGET_EXIT", False))
             # NUEVO (28/09/2026): pérdida máxima por señal, ver Config.MAX_LOSS_R.
@@ -347,13 +350,13 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
         # AUDITORÍA (11/09/2026): se agrega el $ ganado/perdido (no solo el
         # %) y se separa la línea de entrada/salida del resultado, mismo
         # criterio de claridad que se aplicó al memo de cripto.
-        return_pct = ((exit_price - sig["entry"]) / sig["entry"]) * 100 if sig["entry"] > 0 else None
+        return_pct = ((fill_price - sig["entry"]) / sig["entry"]) * 100 if sig["entry"] > 0 else None
         if return_pct is not None:
             result_word = "📈 Ganaste" if return_pct >= 0 else "📉 Perdiste"
             pnl_txt = f" (${pnl_dollars:+.2f})" if pnl_dollars is not None else ""
-            profit_line = f"{result_word} {abs(return_pct):.1f}%{pnl_txt}\n💰 Entrada: ${sig['entry']:.3f} → Salida: ${exit_price:.3f}"
+            profit_line = f"{result_word} {abs(return_pct):.1f}%{pnl_txt}\n💰 Entrada: ${sig['entry']:.3f} → Salida: ${fill_price:.3f}"
         else:
-            profit_line = f"💰 Entrada: ${sig['entry']:.3f} → Salida: ${exit_price:.3f}"
+            profit_line = f"💰 Entrada: ${sig['entry']:.3f} → Salida: ${fill_price:.3f}"
 
         current_liquidity = client.fetch_order_book_liquidity(sig["token_id"])
         liquidity_warning = (

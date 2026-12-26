@@ -218,3 +218,48 @@ def test_tracking_extremes_failure_does_not_block_resolution():
     db = BoomDB()
     trk.check_open_signals(db, ExtClient(0.30, 0.34), SimpleNamespace(enabled=False), Config, open_signals=[_sig()])
     assert db.resolved                                                                   # el stop igual se resolvió
+
+
+# ---- contabilidad al bid observado (25/12/2026)
+from polymarket_fees import accounting_exit_price
+
+
+def test_accounting_exit_price():
+    assert accounting_exit_price(0.40, 0.31) == 0.31
+    assert accounting_exit_price(0.40, 0.31, enabled=False) == 0.40
+    for bad in (None, 0, 0.0, 1.0, 1.2, -0.1, "x"):
+        assert accounting_exit_price(0.40, bad) == 0.40
+
+
+def test_default_account_at_bid():
+    assert Config.POLYMARKET_ACCOUNT_AT_OBSERVED_BID is True
+
+
+class CaptureDB(ExtDB):
+    def __init__(self): super().__init__(); self.r = []
+    def apply_r_multiple_pnl(self, module, r, *a, **k): self.r.append(r); return 20.0
+
+
+def _resolve(bid, ask, at_bid=True):
+    class Cfg(Config):
+        POLYMARKET_ACCOUNT_AT_OBSERVED_BID = at_bid
+        POLYMARKET_TAKER_FEE_RATE = 0.0
+        MAX_LOSS_R = 99.0
+    db = CaptureDB()
+    trk.check_open_signals(db, ExtClient(bid, ask), SimpleNamespace(enabled=False), Cfg, open_signals=[_sig()])
+    return db
+
+
+def test_stop_booked_at_observed_bid():
+    # entry .60 stop .40 (dist .20); el libro se cayó: bid .30 -> R = (.30-.60)/.20 = -1.5 (al nivel sería -1.0)
+    db = _resolve(0.30, 0.34, at_bid=True)
+    assert db.resolved[0][0][1] == 0.40                 # la tabla guarda el NIVEL
+    assert db.resolved[0][1]["observed_exit_bid"] == 0.30
+    assert db.r == [pytest.approx(-1.5)]
+    assert _resolve(0.30, 0.34, at_bid=False).r == [pytest.approx(-1.0)]
+
+
+def test_target_booked_at_observed_bid():
+    # target .90: bid .93 -> R = (.93-.60)/.20 = +1.65 (al nivel +1.5)
+    db = _resolve(0.93, 0.95, at_bid=True)
+    assert db.r == [pytest.approx(1.65)]

@@ -42,3 +42,20 @@ def net_r_multiple(entry, exit_price, stop_distance, rate, outcome, fee_on_targe
         return None
     gross = (exit_price - entry) / stop_distance
     return gross - fee_in_r(entry, exit_price, stop_distance, rate, outcome, fee_on_target_exit)
+
+
+def accounting_exit_price(level_price, observed_bid, enabled=True):
+    """NUEVO (25/12/2026): precio con el que se contabiliza una salida por stop/target.
+
+    La auditoría (404 salidas con bid observado, entrada >= 0.50) mostró que contabilizar en el
+    NIVEL sobrestima el resultado: -0.109R por señal (IC95% +/-0.097); stops -1.13R peor que el nivel,
+    targets +0.26R mejor. Si hay un bid observado válido (0 < bid < 1) se usa ese; si no, el nivel.
+    La tabla sigue guardando el nivel en exit_price y el bid en observed_exit_bid."""
+    if enabled and observed_bid is not None:
+        try:
+            bid = float(observed_bid)
+        except (TypeError, ValueError):
+            return level_price
+        if 0.0 < bid < 1.0:
+            return bid
+    return level_price

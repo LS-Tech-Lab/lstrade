@@ -633,6 +633,10 @@ class Config:
     POLYMARKET_TAKER_FEE_RATE = _float("POLYMARKET_TAKER_FEE_RATE", 0.05)
     POLYMARKET_FEE_ON_TARGET_EXIT = _bool("POLYMARKET_FEE_ON_TARGET_EXIT", False)
     POLYMARKET_RECORD_FEE_RATE = _bool("POLYMARKET_RECORD_FEE_RATE", True)
+    # NUEVO (25/12/2026): contabilizar las salidas por stop/target con el mejor bid observado al
+    # detectar el cruce (en vez del nivel). 404 salidas: nivel +0.280R vs bid +0.172R por señal
+    # (diferencia -0.109R, IC95% +/-0.097). false = comportamiento anterior (contabilidad al nivel).
+    POLYMARKET_ACCOUNT_AT_OBSERVED_BID = _bool("POLYMARKET_ACCOUNT_AT_OBSERVED_BID", True)
 
     # AUDITORÍA (09/09/2026, pedido del usuario -- backtest de calibración
     # sobre 51 señales de MLB ya resueltas): el modelo de estimate_win_probability()
