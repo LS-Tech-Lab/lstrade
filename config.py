@@ -638,6 +638,16 @@ class Config:
     # (diferencia -0.109R, IC95% +/-0.097). false = comportamiento anterior (contabilidad al nivel).
     POLYMARKET_ACCOUNT_AT_OBSERVED_BID = _bool("POLYMARKET_ACCOUNT_AT_OBSERVED_BID", True)
 
+    # NUEVO (26/12/2026): sombra de BTC "Up or Down" 15 min en Polymarket (modelo del repo
+    # robot-polymarket, ver btc15m_engine.py). Solo mide modelo vs mercado: NO abre señales ni opera.
+    BTC15M_ENABLED = _bool("BTC15M_ENABLED", True)
+    BTC15M_VOL_MULT = _float("BTC15M_VOL_MULT", 1.3)        # volatilidad x1.3 (lado prudente, como el repo)
+    BTC15M_P_FLOOR = _float("BTC15M_P_FLOOR", 0.02)
+    BTC15M_P_CEIL = _float("BTC15M_P_CEIL", 0.98)
+    BTC15M_MIN_ELAPSED_S = _float("BTC15M_MIN_ELAPSED_S", 60)    # no se mide en el primer minuto
+    BTC15M_MAX_ELAPSED_S = _float("BTC15M_MAX_ELAPSED_S", 840)   # ni en el último minuto
+    BTC15M_MIN_GAP_S = _float("BTC15M_MIN_GAP_S", 270)           # <= ~3 filas por contrato
+
     # AUDITORÍA (09/09/2026, pedido del usuario -- backtest de calibración
     # sobre 51 señales de MLB ya resueltas): el modelo de estimate_win_probability()
     # está BIEN calibrado en 30-60% de probabilidad (44.4% predicho -> 44.4%

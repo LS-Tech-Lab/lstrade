@@ -932,6 +932,36 @@ class SupabaseDatabase:
                 return None
             raise
 
+    # ── BTC 15 min en Polymarket (sombra, 26/12/2026) ──────────────────
+    def insert_btc15m_shadow(self, row):
+        _with_retry(lambda: self.client.table("btc15m_shadow").insert(row).execute())
+
+    def get_btc15m_last_shadow_ts(self, slug):
+        """Epoch (s) de la última fila de ese contrato, o None."""
+        res = _with_retry(lambda: self.client.table("btc15m_shadow").select("ts").eq("slug", slug).order("ts", desc=True).limit(1).execute())
+        rows = res.data or []
+        if not rows:
+            return None
+        try:
+            return datetime.fromisoformat(str(rows[0]["ts"]).replace("Z", "+00:00")).timestamp()
+        except Exception:
+            return None
+
+    def get_btc15m_unresolved(self, before_ts):
+        """[(slug, t_end)] de contratos ya terminados (t_end < before_ts) con filas sin resultado."""
+        res = _with_retry(lambda: self.client.table("btc15m_shadow").select("slug,t_end").is_("y", "null").lt("t_end", int(before_ts)).execute())
+        seen = {}
+        for r in res.data or []:
+            seen[r["slug"]] = r["t_end"]
+        return sorted(seen.items(), key=lambda kv: kv[1])
+
+    def resolve_btc15m_slug(self, slug, y, expired=False):
+        """y=1 (UP) / 0 (DOWN). Con expired=True el contrato no tuvo resultado oficial: se borran sus filas."""
+        if expired:
+            _with_retry(lambda: self.client.table("btc15m_shadow").delete().eq("slug", slug).is_("y", "null").execute())
+            return
+        _with_retry(lambda: self.client.table("btc15m_shadow").update({"y": y, "resolved_at": _now_iso()}).eq("slug", slug).is_("y", "null").execute())
+
     def get_open_kalshi_signals(self):
         res = _with_retry(lambda: self.client.table("kalshi_signals").select("*").is_("outcome", "null").execute())
         return res.data or []

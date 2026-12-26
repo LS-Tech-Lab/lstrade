@@ -556,6 +556,12 @@ class Database:
     def update_polymarket_price_extremes(self, signal_id, max_price=None, min_price=None):
         return None  # solo se guarda en Supabase (auditoría)
 
+    # BTC 15 min en Polymarket: solo se guarda en Supabase (sombra)
+    def insert_btc15m_shadow(self, row): return None
+    def get_btc15m_last_shadow_ts(self, slug): return None
+    def get_btc15m_unresolved(self, before_ts): return []
+    def resolve_btc15m_slug(self, slug, y, expired=False): return None
+
     def record_polymarket_signal(self, condition_id, question, direction, token_id, entry, target, stop, score=None, confidence=None, opportunity_score=None, fee_details=None):
         self.conn.execute(
             """INSERT INTO polymarket_signals

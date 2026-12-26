@@ -40,6 +40,7 @@ from trade_planner import compute_plan
 from telegram_notifier import TelegramNotifier
 from kalshi_client import KalshiClient, SpotFeed
 from kalshi_cycle import run_kalshi_cycle as _kalshi_cycle_impl, run_kalshi_resolve as _kalshi_resolve_impl
+from btc15m_cycle import run_btc15m_cycle as _btc15m_cycle_impl, run_btc15m_resolve as _btc15m_resolve_impl
 from format_utils import build_crypto_memo, format_money
 from position_manager import PositionManager
 from polymarket_client import PolymarketClient
@@ -776,6 +777,38 @@ async def _kalshi_endpoint(request: Request, job):
         return JSONResponse(job(), status_code=200)
     except Exception as e:
         return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
+# ────────────────────────────────────────────────────────────────────
+# BTC "Up or Down" 15 min en Polymarket — SOMBRA (26/12/2026). Crons con Bearer CRON_SECRET:
+#   /api/btc15m_cycle    -> cada 2 min (*/2 * * * *)
+#   /api/btc15m_resolve  -> cada 5 min (3,8,13,18,23,28,33,38,43,48,53,58 * * * *)
+# Ver btc15m_engine.py / btc15m_cycle.py. No envía órdenes ni abre señales.
+# ────────────────────────────────────────────────────────────────────
+def run_btc15m_cycle_job():
+    config = Config
+    db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    return _btc15m_cycle_impl(config, db, PolymarketClient(), SpotFeed())
+
+def run_btc15m_resolve_job():
+    config = Config
+    db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    return _btc15m_resolve_impl(config, db, PolymarketClient())
+
+@app.get("/api/btc15m_cycle")
+async def btc15m_cycle_get(request: Request):
+    return await _kalshi_endpoint(request, run_btc15m_cycle_job)
+
+@app.post("/api/btc15m_cycle")
+async def btc15m_cycle_post(request: Request):
+    return await _kalshi_endpoint(request, run_btc15m_cycle_job)
+
+@app.get("/api/btc15m_resolve")
+async def btc15m_resolve_get(request: Request):
+    return await _kalshi_endpoint(request, run_btc15m_resolve_job)
+
+@app.post("/api/btc15m_resolve")
+async def btc15m_resolve_post(request: Request):
+    return await _kalshi_endpoint(request, run_btc15m_resolve_job)
 
 @app.get("/api/kalshi_cycle")
 async def kalshi_cycle_get(request: Request):

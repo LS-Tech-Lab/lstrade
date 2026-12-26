@@ -614,3 +614,42 @@ alter table public.polymarket_signals
   add column if not exists taker_base_fee_bps double precision,
   add column if not exists max_price_seen double precision,
   add column if not exists min_price_seen double precision;
+
+-- NUEVO (26/12/2026): sombra de BTC "Up or Down" 15 min en Polymarket (modelo del repo robot-polymarket).
+-- Una fila = una observación modelo vs mercado de un contrato; y = 1 (UP) / 0 (DOWN) al resolverse.
+-- btc15m_brier agrega por contrato (usar por contrato, no por fila: las filas del mismo contrato se
+-- correlacionan). Ya aplicada vía MCP (btc15m_polymarket_shadow).
+create table if not exists public.btc15m_shadow (
+  id bigserial primary key,
+  ts timestamptz not null default now(),
+  slug text not null,
+  condition_id text,
+  t_start bigint not null,
+  t_end bigint not null,
+  elapsed_s double precision,
+  price_to_beat double precision,
+  ptb_source text,
+  spot double precision,
+  sigma_min double precision,
+  vol_mult double precision,
+  model_p_up double precision,
+  bid_up double precision, ask_up double precision,
+  bid_down double precision, ask_down double precision,
+  mid_up double precision,
+  fee_rate double precision, fee_exponent double precision,
+  ev_up_net double precision, ev_down_net double precision,
+  y smallint,
+  resolved_at timestamptz
+);
+create index if not exists btc15m_shadow_slug_idx on public.btc15m_shadow (slug, ts);
+create index if not exists btc15m_shadow_open_idx on public.btc15m_shadow (t_end) where y is null;
+
+create or replace view public.btc15m_brier as
+select slug,
+  avg(power(model_p_up - y, 2)) as brier_model,
+  avg(power(mid_up - y, 2)) as brier_market,
+  avg(power(0.2 * model_p_up + 0.8 * mid_up - y, 2)) as brier_mix20,
+  count(*) as n_obs
+from public.btc15m_shadow
+where y is not null and model_p_up is not null and mid_up is not null
+group by slug;
