@@ -239,3 +239,19 @@ def test_supabase_resolve_and_expire():
     d, q = _sdb()
     d.resolve_btc15m_slug("s", None, expired=True)
     assert q.calls[0][0] == "delete"
+
+
+# ---------------- los jobs de app.py (regresión 26/12/2026: PolymarketClient() sin config daba 500)
+def test_app_jobs_build_real_clients(monkeypatch):
+    import app
+    captured = {}
+    class DBStub:
+        def __init__(self, *a, **k): pass
+    monkeypatch.setattr(app, "SupabaseDatabase", DBStub)
+    monkeypatch.setattr(app, "_btc15m_cycle_impl", lambda config, db, client, spot: captured.update(cycle=(client, spot)) or {"status": "ok"})
+    monkeypatch.setattr(app, "_btc15m_resolve_impl", lambda config, db, client: captured.update(resolve=client) or {"status": "ok"})
+    assert app.run_btc15m_cycle_job()["status"] == "ok"
+    assert app.run_btc15m_resolve_job()["status"] == "ok"
+    from polymarket_client import PolymarketClient
+    assert isinstance(captured["cycle"][0], PolymarketClient) and isinstance(captured["resolve"], PolymarketClient)
+    assert hasattr(captured["cycle"][0], "fetch_market_fee_details") and hasattr(captured["cycle"][0].session, "get")

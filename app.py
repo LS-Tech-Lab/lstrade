@@ -787,12 +787,12 @@ async def _kalshi_endpoint(request: Request, job):
 def run_btc15m_cycle_job():
     config = Config
     db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
-    return _btc15m_cycle_impl(config, db, PolymarketClient(), SpotFeed())
+    return _btc15m_cycle_impl(config, db, PolymarketClient(config), SpotFeed())
 
 def run_btc15m_resolve_job():
     config = Config
     db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
-    return _btc15m_resolve_impl(config, db, PolymarketClient())
+    return _btc15m_resolve_impl(config, db, PolymarketClient(config))
 
 @app.get("/api/btc15m_cycle")
 async def btc15m_cycle_get(request: Request):
