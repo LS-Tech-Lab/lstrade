@@ -640,10 +640,12 @@ class Config:
 
     # NUEVO (26/12/2026): sombra de BTC "Up or Down" 15 min en Polymarket (modelo del repo
     # robot-polymarket, ver btc15m_engine.py). Solo mide modelo vs mercado: NO abre señales ni opera.
+    # Sombra Polymarket BTC Up/Down 15m — resolución Chainlink TWAP 60s (no Kalshi).
     BTC15M_ENABLED = _bool("BTC15M_ENABLED", True)
-    BTC15M_VOL_MULT = _float("BTC15M_VOL_MULT", 1.3)        # volatilidad x1.3 (lado prudente, como el repo)
+    BTC15M_VOL_MULT = _float("BTC15M_VOL_MULT", 1.3)        # volatilidad x1.3 (lado prudente)
     BTC15M_P_FLOOR = _float("BTC15M_P_FLOOR", 0.02)
     BTC15M_P_CEIL = _float("BTC15M_P_CEIL", 0.98)
+    BTC15M_MODEL_WEIGHT = _float("BTC15M_MODEL_WEIGHT", 0.6)  # mezcla modelo vs mid del CLOB
     BTC15M_MIN_ELAPSED_S = _float("BTC15M_MIN_ELAPSED_S", 60)    # no se mide en el primer minuto
     BTC15M_MAX_ELAPSED_S = _float("BTC15M_MAX_ELAPSED_S", 840)   # ni en el último minuto
     BTC15M_MIN_GAP_S = _float("BTC15M_MIN_GAP_S", 270)           # <= ~3 filas por contrato
@@ -781,7 +783,7 @@ class Config:
     # ventanas "¿sube en 15 min?" (KXBTC15M/KXETH15M) y escaleras above/below por
     # hora/día (KXBTCD/KXETHD). Ver kalshi_signal_engine.py y kalshi_cycle.py.
     # Equity propio (módulo "kalshi"), arranca en $20 como el resto. NO envía órdenes.
-    KALSHI_ENABLED = _bool("KALSHI_ENABLED", True)
+    KALSHI_ENABLED = _bool("KALSHI_ENABLED", False)  # solo Polymarket BTC15M; Kalshi apagado
     # NUEVO (19/12/2026, auditoría de números): OPERACIÓN EN PAUSA por defecto. En 123 señales
     # resueltas el modelo prometía +39% por dólar y rindió -3.7%; en el modo sombra (636
     # mercados) el mercado acierta más que el modelo (Brier 0.1678 vs 0.1767) y cuando

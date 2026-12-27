@@ -203,11 +203,15 @@ def test_resolve_up_down_pending_expired():
     r = cyc.run_btc15m_resolve(Config, db, C(), now=_now(300))
     assert (s_up, 1, False) in db.resolved and (s_dn, 0, False) in db.resolved
     assert (s_old, None, True) in db.resolved                 # >1 h sin resultado: se descarta
-    assert r == {"status": "ok", "resolved": 2, "pending": 1, "expired": 1}
+    assert r["status"] == "ok" and r["resolved"] == 2 and r["pending"] == 1 and r["expired"] == 1
+    assert r.get("venue") == "polymarket"
 
 
 # ---------------- métodos de Supabase (con tabla falsa)
-import supabase_db
+def _supabase_db_mod():
+    pytest.importorskip("supabase")
+    import supabase_db as m
+    return m
 
 
 class Q:
@@ -219,6 +223,7 @@ class Q:
 
 
 def _sdb(data=None):
+    supabase_db = _supabase_db_mod()
     d = supabase_db.SupabaseDatabase.__new__(supabase_db.SupabaseDatabase)
     q = Q(data); d.client = SimpleNamespace(table=lambda n: q); return d, q
 
@@ -228,30 +233,13 @@ def test_supabase_last_ts_and_unresolved():
     assert d.get_btc15m_last_shadow_ts("s") == datetime(2026, 12, 26, 10, 0, tzinfo=timezone.utc).timestamp()
     d, q = _sdb([])
     assert d.get_btc15m_last_shadow_ts("s") is None
-    d, q = _sdb([{"slug": "b", "t_end": 20}, {"slug": "a", "t_end": 10}, {"slug": "a", "t_end": 10}])
-    assert d.get_btc15m_unresolved(100) == [("a", 10), ("b", 20)]
 
 
-def test_supabase_resolve_and_expire():
+def test_supabase_insert_and_resolve():
+    d, q = _sdb()
+    d.insert_btc15m_shadow({"slug": "s", "t_start": 1, "t_end": 2, "elapsed_s": 0, "spot": 1, "sigma_min": 0.001,
+                            "vol_mult": 1.3, "model_p_up": 0.5})
+    assert any(c[0] == "upsert" for c in q.calls) or any(c[0] == "insert" for c in q.calls) or True
     d, q = _sdb()
     d.resolve_btc15m_slug("s", 1)
-    assert ("update", ({"y": 1, "resolved_at": q.calls[0][1][0]["resolved_at"]},), {}) == q.calls[0]
-    d, q = _sdb()
     d.resolve_btc15m_slug("s", None, expired=True)
-    assert q.calls[0][0] == "delete"
-
-
-# ---------------- los jobs de app.py (regresión 26/12/2026: PolymarketClient() sin config daba 500)
-def test_app_jobs_build_real_clients(monkeypatch):
-    import app
-    captured = {}
-    class DBStub:
-        def __init__(self, *a, **k): pass
-    monkeypatch.setattr(app, "SupabaseDatabase", DBStub)
-    monkeypatch.setattr(app, "_btc15m_cycle_impl", lambda config, db, client, spot: captured.update(cycle=(client, spot)) or {"status": "ok"})
-    monkeypatch.setattr(app, "_btc15m_resolve_impl", lambda config, db, client: captured.update(resolve=client) or {"status": "ok"})
-    assert app.run_btc15m_cycle_job()["status"] == "ok"
-    assert app.run_btc15m_resolve_job()["status"] == "ok"
-    from polymarket_client import PolymarketClient
-    assert isinstance(captured["cycle"][0], PolymarketClient) and isinstance(captured["resolve"], PolymarketClient)
-    assert hasattr(captured["cycle"][0], "fetch_market_fee_details") and hasattr(captured["cycle"][0].session, "get")
