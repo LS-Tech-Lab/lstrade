@@ -40,7 +40,7 @@ from trade_planner import compute_plan
 from telegram_notifier import TelegramNotifier
 from kalshi_client import KalshiClient, SpotFeed
 from kalshi_cycle import run_kalshi_cycle as _kalshi_cycle_impl, run_kalshi_resolve as _kalshi_resolve_impl
-from btc15m_cycle import run_btc15m_cycle as _btc15m_cycle_impl, run_btc15m_resolve as _btc15m_resolve_impl
+from btc15m_cycle import run_btc15m_cycle as _btc15m_cycle_impl, run_btc15m_resolve as _btc15m_resolve_impl, run_btc15m_status as _btc15m_status_impl
 from format_utils import build_crypto_memo, format_money
 from position_manager import PositionManager
 from polymarket_client import PolymarketClient
@@ -809,6 +809,21 @@ async def btc15m_resolve_get(request: Request):
 @app.post("/api/btc15m_resolve")
 async def btc15m_resolve_post(request: Request):
     return await _kalshi_endpoint(request, run_btc15m_resolve_job)
+
+def run_btc15m_status_job():
+    config = Config()
+    db = SupabaseDatabase(config)
+    return _btc15m_status_impl(config, db, PolymarketClient(config), SpotFeed())
+
+@app.get("/api/btc15m_status")
+async def btc15m_status_get(request: Request):
+    """Evaluación en vivo BTC 15m (solo lectura). Sin CRON_SECRET: el panel la consulta vía proxy."""
+    try:
+        return run_btc15m_status_job()
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
+
 
 @app.get("/api/kalshi_cycle")
 async def kalshi_cycle_get(request: Request):

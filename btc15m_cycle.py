@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 from btc15m_engine import (
     MODEL_VERSION, window_start, slug_for, parse_event, evaluate_entry,
-    realized_sigma_per_min, build_signal_message, build_result_message,
+    diagnose_market, realized_sigma_per_min, build_signal_message, build_result_message,
 )
 
 log = logging.getLogger("btc15m_cycle")
@@ -134,6 +134,87 @@ def run_btc15m_cycle(config, db, client, spot, notifier=None, now=None):
         "stake_usd": getattr(config, "BTC15M_STAKE_USD", 1.0),
         "model_version": MODEL_VERSION,
     }
+
+
+
+def run_btc15m_status(config, db, client, spot, now=None):
+    """Evaluación en vivo del contrato BTC 15m actual (sin abrir señal).
+
+    Usado por el panel tradels (tarjeta de señal actual) y por /api/btc15m_status.
+    """
+    now = now or _now()
+    t = now.timestamp()
+    t0 = window_start(t)
+    slug = slug_for(t0)
+    open_sigs = []
+    try:
+        open_sigs = db.get_open_btc15m_signals() if db is not None else []
+    except Exception as e:
+        log.warning(f"btc15m status open_sigs: {e}")
+
+    base = {
+        "status": "ok",
+        "venue": "polymarket",
+        "mode": "paper",
+        "enabled": bool(getattr(config, "BTC15M_ENABLED", False)),
+        "slug": slug,
+        "ts": now.isoformat(),
+        "window_start": int(t0),
+        "window_end": int(t0) + 900,
+        "open_count": len(open_sigs),
+        "max_open": int(getattr(config, "BTC15M_MAX_OPEN", 3)),
+        "stake_usd": float(getattr(config, "BTC15M_STAKE_USD", 1.0)),
+        "starting_equity": float(getattr(config, "BTC15M_STARTING_EQUITY", 10.0)),
+        "has_open_on_slug": any(s.get("slug") == slug for s in open_sigs),
+        "open_on_slug": next((s for s in open_sigs if s.get("slug") == slug), None),
+        "model_version": MODEL_VERSION,
+    }
+    if not base["enabled"]:
+        base["status"] = "disabled"
+        base["skip_reason"] = "disabled"
+        return base
+
+    closes = spot.get_closes_1m("BTC") if spot is not None else None
+    if not closes or t - closes[-1][0] > SPOT_MAX_AGE_S:
+        base["status"] = "error"
+        base["detail"] = "spot BTC viejo o sin datos"
+        base["skip_reason"] = "spot_stale"
+        return base
+    series = [c for _, c in closes]
+    sigma = realized_sigma_per_min(series)
+    if not sigma:
+        base["status"] = "error"
+        base["detail"] = "volatilidad no calculable"
+        base["skip_reason"] = "sin_volatilidad"
+        return base
+
+    ev = _fetch_event(client, slug)
+    contract = parse_event(ev, t0) if ev else None
+    if not contract:
+        base["status"] = "ok"
+        base["skip_reason"] = "contrato_no_encontrado"
+        base["detail"] = "contrato no encontrado en Gamma"
+        return base
+
+    books = {
+        "up": client.fetch_order_book_snapshot(contract["token_up"], timeout=6),
+        "down": client.fetch_order_book_snapshot(contract["token_down"], timeout=6),
+    }
+    fee = (
+        client.fetch_market_fee_details(contract["condition_id"], timeout=6)
+        if contract.get("condition_id") else None
+    )
+    diag = diagnose_market(contract, t, series[-1], sigma, books, fee, config)
+    base.update(diag)
+    # Gates de capacidad (además del edge)
+    if base.get("has_open_on_slug"):
+        base["would_trade"] = False
+        base["skip_reason"] = "ya_hay_señal_en_este_contrato"
+    elif base["open_count"] >= base["max_open"]:
+        base["would_trade"] = False
+        base["skip_reason"] = "max_open"
+    base["polymarket_url"] = f"https://polymarket.com/event/{slug}"
+    return base
 
 
 def run_btc15m_resolve(config, db, client, notifier=None, now=None):

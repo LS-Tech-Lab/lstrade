@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CalibrationCard,
   EquityCard,
@@ -199,6 +199,224 @@ function LiveRulesCard() {
   );
 }
 
+
+const SKIP_LABEL = {
+  sin_edge: "Sin ventaja neta suficiente",
+  ventana_de_tiempo: "Fuera de ventana de entrada",
+  muy_temprano: "Demasiado pronto en el tramo",
+  sin_price_to_beat: "Aún no hay TWAP inicial (price to beat)",
+  sin_volatilidad: "Volatilidad no calculable",
+  contrato_no_encontrado: "Contrato no encontrado en Gamma",
+  max_open: "Tope de señales abiertas",
+  ya_hay_señal_en_este_contrato: "Ya hay señal paper en este contrato",
+  disabled: "Módulo desactivado",
+  spot_stale: "Spot BTC desactualizado",
+  sin_contrato: "Sin contrato",
+  precio_fuera_rango: "Ask fuera de rango",
+  spread_alto: "Spread demasiado amplio",
+  ev_bajo: "EV bajo el umbral",
+  sin_ask: "Sin ask en el libro",
+};
+
+function fmtUsd(n) {
+  if (n === null || n === undefined || Number.isNaN(n)) return "—";
+  return `$${Number(n).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+}
+function fmtPct(n, digits = 0) {
+  if (n === null || n === undefined || Number.isNaN(n)) return "—";
+  return `${(Number(n) * 100).toFixed(digits)}%`;
+}
+function fmtCents(n, digits = 1) {
+  if (n === null || n === undefined || Number.isNaN(n)) return "—";
+  return `${(Number(n) * 100).toFixed(digits)}¢`;
+}
+function fmtMin(s) {
+  if (s === null || s === undefined) return "—";
+  const m = Math.max(0, Number(s)) / 60;
+  return `${m.toFixed(1)} min`;
+}
+
+function SideMini({ label, side }) {
+  if (!side) {
+    return (
+      <div className="row-field">
+        <span className="row-field-label">{label}</span>
+        <span className="row-field-value">—</span>
+      </div>
+    );
+  }
+  const ok = side.pass;
+  return (
+    <div className="row-field">
+      <span className="row-field-label">{label}</span>
+      <span className={`row-field-value ${ok ? "ok" : ""}`}>
+        p {fmtPct(side.prob)} · ask {fmtCents(side.ask, 0)} · EV {side.ev_net == null ? "—" : fmtCents(side.ev_net)}
+        {ok ? " · pasa" : side.blockers?.length ? ` · ${side.blockers[0]}` : ""}
+      </span>
+    </div>
+  );
+}
+
+function LiveEvalCard() {
+  const [live, setLive] = useState(null);
+  const [err, setErr] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer;
+    async function tick() {
+      try {
+        const res = await fetch("/api/btc15m_status", { cache: "no-store" });
+        const body = await res.json();
+        if (!cancelled) {
+          setLive(body);
+          setErr(body.status === "error" ? (body.detail || "error") : null);
+          setLoading(false);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setErr(e.message || "fetch failed");
+          setLoading(false);
+        }
+      }
+      if (!cancelled) timer = setTimeout(tick, 20000);
+    }
+    tick();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, []);
+
+  const remaining = live?.remaining_s;
+  const tEnd = live?.t_end;
+  const progress =
+    live?.t_start && live?.t_end
+      ? Math.min(100, Math.max(0, ((Date.now() / 1000 - live.t_start) / (live.t_end - live.t_start)) * 100))
+      : null;
+
+  const signalText = live?.would_trade
+    ? `COMPRAR ${live.side}`
+    : live?.has_open_on_slug
+      ? `ABIERTA · ${live.open_on_slug?.side || live.side || "—"}`
+      : live?.skip_reason
+        ? "SIN ENTRADA"
+        : loading
+          ? "Cargando…"
+          : "—";
+
+  const signalClass = live?.would_trade ? "ok" : live?.has_open_on_slug ? "" : "fail";
+  const why =
+    live?.would_trade
+      ? `Edge neto ${fmtCents(live.ev_net)} · stake $${live.stake_usd ?? 1}`
+      : SKIP_LABEL[live?.skip_reason] || live?.skip_reason || live?.detail || (loading ? "Consultando backend…" : err || "—");
+
+  const dist =
+    live?.spot != null && live?.price_to_beat != null
+      ? live.spot - live.price_to_beat
+      : null;
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <div>
+          <h2>Señal actual · BTC 15m</h2>
+          <p className="card-subtitle">
+            Evaluación en vivo del contrato Polymarket (paper). Misma lógica que el cycle; no abre órdenes desde el panel.
+          </p>
+        </div>
+        <span className={`status ${live?.enabled === false ? "halted" : "online"}`}>
+          {live?.enabled === false ? "Off" : loading ? "…" : "En vivo"}
+        </span>
+      </div>
+
+      {err && !live?.slug && (
+        <p className="empty" role="status">No se pudo cargar el estado: {err}</p>
+      )}
+
+      <div style={{ marginTop: 12 }}>
+        <div className="lab" style={{ fontSize: 12, color: "var(--text-2)", marginBottom: 4 }}>
+          Decisión del modelo
+        </div>
+        <div className={signalClass} style={{ fontSize: "clamp(28px, 5vw, 40px)", fontWeight: 700, lineHeight: 1.1 }}>
+          {signalText}
+        </div>
+        <p className="card-subtitle" style={{ marginTop: 6 }}>{why}</p>
+      </div>
+
+      <div className="row-fields" style={{ marginTop: 14, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: "10px 18px" }}>
+        <div className="row-field">
+          <span className="row-field-label">Contrato</span>
+          <span className="row-field-value" style={{ fontSize: 13 }}>
+            {live?.slug ? (
+              <a href={live.polymarket_url || `https://polymarket.com/event/${live.slug}`} target="_blank" rel="noreferrer">
+                {live.slug.replace("btc-updown-15m-", "…")}
+              </a>
+            ) : "—"}
+          </span>
+        </div>
+        <div className="row-field">
+          <span className="row-field-label">Quedan</span>
+          <span className="row-field-value">{fmtMin(remaining)}</span>
+        </div>
+        <div className="row-field">
+          <span className="row-field-label">Spot</span>
+          <span className="row-field-value">{fmtUsd(live?.spot)}</span>
+        </div>
+        <div className="row-field">
+          <span className="row-field-label">A superar (TWAP)</span>
+          <span className="row-field-value">{fmtUsd(live?.price_to_beat)}</span>
+        </div>
+        <div className="row-field">
+          <span className="row-field-label">Distancia</span>
+          <span className={`row-field-value ${dist == null ? "" : dist >= 0 ? "ok" : "fail"}`}>
+            {dist == null ? "—" : `${dist >= 0 ? "+" : ""}${dist.toFixed(0)}`}
+          </span>
+        </div>
+        <div className="row-field">
+          <span className="row-field-label">σ / min</span>
+          <span className="row-field-value">{live?.sigma_bp_min != null ? `${live.sigma_bp_min} bp` : "—"}</span>
+        </div>
+        <div className="row-field">
+          <span className="row-field-label">P(UP) modelo</span>
+          <span className="row-field-value">{fmtPct(live?.model_p_up)}</span>
+        </div>
+        <div className="row-field">
+          <span className="row-field-label">P(UP) mezclada</span>
+          <span className="row-field-value">{fmtPct(live?.blended_p_up)}</span>
+        </div>
+        <div className="row-field">
+          <span className="row-field-label">Mid UP / DOWN</span>
+          <span className="row-field-value">{fmtPct(live?.mid_up, 0)} / {fmtPct(live?.mid_down, 0)}</span>
+        </div>
+      </div>
+
+      {progress != null && (
+        <div style={{ marginTop: 14 }}>
+          <div className="lab" style={{ fontSize: 12, color: "var(--text-2)", marginBottom: 6 }}>
+            Tramo 15 min · cierra {tEnd ? new Date(tEnd * 1000).toLocaleTimeString() : "—"}
+          </div>
+          <div style={{ height: 8, borderRadius: 6, background: "var(--border, #222a33)", overflow: "hidden" }}>
+            <div style={{ width: `${progress}%`, height: "100%", background: "var(--acc, #3d8bfd)", borderRadius: 6 }} />
+          </div>
+        </div>
+      )}
+
+      <div style={{ marginTop: 14, display: "grid", gap: 6 }}>
+        <SideMini label="Lado UP" side={live?.up} />
+        <SideMini label="Lado DOWN" side={live?.down} />
+      </div>
+
+      <p className="card-subtitle" style={{ marginTop: 12, fontSize: 12 }}>
+        Abiertas {live?.open_count ?? "—"}/{live?.max_open ?? "—"} · stake ${live?.stake_usd ?? 1} · {live?.model_version || "—"}
+        {live?.ts ? ` · ${new Date(live.ts).toLocaleTimeString()}` : ""}
+      </p>
+    </div>
+  );
+}
+
+
 export default function Btc15mTab({ data }) {
   const [selectedWindow, setSelectedWindow] = useState("historico");
   const byWindow = data.btc15m_by_window || [];
@@ -218,6 +436,8 @@ export default function Btc15mTab({ data }) {
       </div>
 
       <LiveRulesCard />
+
+      <LiveEvalCard />
 
       <WindowSelect byWindow={byWindow} value={selectedWindow} onChange={setSelectedWindow} />
       <PerformanceCard

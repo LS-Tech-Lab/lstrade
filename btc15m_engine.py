@@ -253,6 +253,153 @@ def evaluate_entry(contract, now_ts, spot, sigma_min, books, fee, cfg):
     return best, None
 
 
+
+def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
+    """Snapshot completo del contrato actual (siempre), más candidato de entrada si hay edge.
+
+    Pensado para el panel en vivo (tradels / BTC 15m): no filtra el detalle cuando
+    no hay trade; solo marca would_trade y skip_reason.
+    """
+    remaining = (contract["t_end"] - now_ts) if contract else None
+    elapsed = (now_ts - contract["t_start"]) if contract else None
+    min_left = getattr(cfg, "BTC15M_MIN_LEFT_S", 180)
+    max_left = getattr(cfg, "BTC15M_MAX_LEFT_S", 720)
+    min_elapsed = getattr(cfg, "BTC15M_MIN_ELAPSED_S", 60)
+    min_price = getattr(cfg, "BTC15M_MIN_PRICE", 0.15)
+    max_price = getattr(cfg, "BTC15M_MAX_PRICE", 0.85)
+    max_spread = getattr(cfg, "BTC15M_MAX_SPREAD", 0.05)
+    min_ev = getattr(cfg, "BTC15M_MIN_EV_NET", 0.04)
+
+    out = {
+        "slug": (contract or {}).get("slug"),
+        "t_start": (contract or {}).get("t_start"),
+        "t_end": (contract or {}).get("t_end"),
+        "remaining_s": round(remaining, 1) if remaining is not None else None,
+        "elapsed_s": round(elapsed, 1) if elapsed is not None else None,
+        "spot": spot,
+        "price_to_beat": (contract or {}).get("price_to_beat"),
+        "sigma_min": round(sigma_min, 6) if sigma_min else None,
+        "sigma_bp_min": round(sigma_min * 10000, 2) if sigma_min else None,
+        "model_p_up": None,
+        "blended_p_up": None,
+        "mid_up": None,
+        "mid_down": None,
+        "up": None,
+        "down": None,
+        "window_ok": False,
+        "would_trade": False,
+        "side": None,
+        "ev_net": None,
+        "my_prob": None,
+        "market_price": None,
+        "skip_reason": None,
+        "model_version": MODEL_VERSION,
+        "resolution": "chainlink_btc_usd_twap_60s",
+        "thresholds": {
+            "min_left_s": min_left,
+            "max_left_s": max_left,
+            "min_elapsed_s": min_elapsed,
+            "min_ev_net": min_ev,
+            "min_price": min_price,
+            "max_price": max_price,
+            "max_spread": max_spread,
+        },
+    }
+    if not contract:
+        out["skip_reason"] = "sin_contrato"
+        return out
+    if not contract.get("price_to_beat"):
+        out["skip_reason"] = "sin_price_to_beat"
+        return out
+    if not sigma_min or sigma_min <= 0:
+        out["skip_reason"] = "sin_volatilidad"
+        return out
+    if remaining is None:
+        out["skip_reason"] = "sin_tiempo"
+        return out
+
+    out["window_ok"] = (remaining >= min_left and remaining <= max_left and elapsed >= min_elapsed)
+
+    sigma_s = sigma_min / math.sqrt(60.0)
+    vol_mult = getattr(cfg, "BTC15M_VOL_MULT", 1.3)
+    p_model = p_up(
+        spot, contract["price_to_beat"], sigma_s, remaining, vol_mult,
+        getattr(cfg, "BTC15M_P_FLOOR", P_FLOOR), getattr(cfg, "BTC15M_P_CEIL", P_CEIL),
+    )
+    out["model_p_up"] = round(p_model, 4) if p_model is not None else None
+
+    up_book = (books or {}).get("up") or {}
+    dn_book = (books or {}).get("down") or {}
+    mid_u = mid_of(up_book.get("best_bid"), up_book.get("best_ask"))
+    mid_d = mid_of(dn_book.get("best_bid"), dn_book.get("best_ask"))
+    out["mid_up"] = round(mid_u, 4) if mid_u is not None else None
+    out["mid_down"] = round(mid_d, 4) if mid_d is not None else None
+    p_blended = blend_p_up(p_model, mid_u, getattr(cfg, "BTC15M_MODEL_WEIGHT", 0.6)) if p_model is not None else None
+    out["blended_p_up"] = round(p_blended, 4) if p_blended is not None else None
+
+    rate = (fee or {}).get("rate")
+    exp = (fee or {}).get("exponent") or 1.0
+
+    def side_view(side, p_side, book):
+        if p_side is None:
+            return None
+        ask = book.get("best_ask")
+        bid = book.get("best_bid")
+        fee_v = fee_ps(ask, rate, exp) if ask is not None else None
+        fee_v = fee_v or 0.0
+        eff = (ask + fee_v) if ask is not None else None
+        ev = (p_side - eff) if (eff is not None) else None
+        reasons = []
+        if ask is None:
+            reasons.append("sin_ask")
+        elif not (min_price <= ask <= max_price):
+            reasons.append("precio_fuera_rango")
+        if bid is not None and ask is not None and (ask - bid) > max_spread:
+            reasons.append("spread_alto")
+        if ev is not None and ev < min_ev:
+            reasons.append("ev_bajo")
+        if not out["window_ok"]:
+            if remaining < min_left or remaining > max_left:
+                reasons.append("ventana_de_tiempo")
+            if elapsed < min_elapsed:
+                reasons.append("muy_temprano")
+        return {
+            "side": side,
+            "prob": round(p_side, 4),
+            "bid": round(bid, 4) if bid is not None else None,
+            "ask": round(ask, 4) if ask is not None else None,
+            "fee": round(fee_v, 5),
+            "eff_price": round(eff, 5) if eff is not None else None,
+            "ev_net": round(ev, 4) if ev is not None else None,
+            "pass": len(reasons) == 0 and ev is not None and ev >= min_ev,
+            "blockers": reasons,
+        }
+
+    out["up"] = side_view("UP", p_blended, up_book) if p_blended is not None else None
+    out["down"] = side_view("DOWN", (1.0 - p_blended) if p_blended is not None else None, dn_book) if p_blended is not None else None
+
+    cand, why = evaluate_entry(contract, now_ts, spot, sigma_min, books, fee, cfg)
+    if cand:
+        out["would_trade"] = True
+        out["side"] = cand["side"]
+        out["ev_net"] = cand["ev_net"]
+        out["my_prob"] = cand["my_prob"]
+        out["market_price"] = cand["market_price"]
+        out["skip_reason"] = None
+    else:
+        out["would_trade"] = False
+        out["skip_reason"] = why or "sin_edge"
+        # Best EV side for display even if below threshold
+        for s in (out["up"], out["down"]):
+            if s and s.get("ev_net") is not None:
+                if out["ev_net"] is None or s["ev_net"] > out["ev_net"]:
+                    out["ev_net"] = s["ev_net"]
+                    out["side"] = s["side"]
+                    out["my_prob"] = s["prob"]
+                    out["market_price"] = s["ask"]
+    return out
+
+
 def build_signal_message(c, cfg):
     stake = getattr(cfg, "BTC15M_STAKE_USD", 1.0)
     lines = [
