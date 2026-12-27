@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Icon, parseTs } from "./_ui/shared";
 import CriptoTab from "./_ui/tabs/CriptoTab";
+const Btc15mTab = dynamic(() => import("./_ui/tabs/Btc15mTab"), { loading: () => <TabSkeleton /> });
 const PolymarketTab = dynamic(() => import("./_ui/tabs/PolymarketTab"), { loading: () => <TabSkeleton /> });
 const WeatherTab = dynamic(() => import("./_ui/tabs/WeatherTab"), { loading: () => <TabSkeleton /> });
 const MlbTab = dynamic(() => import("./_ui/tabs/MlbTab"), { loading: () => <TabSkeleton /> });
@@ -160,6 +161,9 @@ const SECTION_LABELS = {
   weather_resolved: "historial de clima",
   mlb_open: "señales de MLB abiertas",
   mlb_resolved: "historial de MLB",
+  equity_btc15m: "historial de equity (BTC 15m)",
+  btc15m_open: "señales BTC 15m abiertas",
+  btc15m_resolved: "historial BTC 15m",
 };
 
 const POLL_MS = { cripto: 15000, default: 30000 };

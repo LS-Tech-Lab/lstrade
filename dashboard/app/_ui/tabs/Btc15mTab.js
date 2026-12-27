@@ -200,11 +200,11 @@ function LiveRulesCard() {
 }
 
 export default function Btc15mTab({ data }) {
-  const [selectedWindow, setSelectedWindow] = useState("");
+  const [selectedWindow, setSelectedWindow] = useState("historico");
   const byWindow = data.btc15m_by_window || [];
-  const selectedWin = byWindow.find((w) => w.key === selectedWindow);
-  const stats = selectedWin ? selectedWin.stats : data.btc15m_stats;
-  const calibration = selectedWin ? selectedWin.calibration : data.btc15m_calibration;
+  const selectedWin = byWindow.find((w) => w.window === selectedWindow) || byWindow[0];
+  const stats = selectedWin ? selectedWin.stats : (data.btc15m_stats || { n: 0 });
+  const calibration = selectedWin ? selectedWin.calibration : (data.btc15m_calibration || { n: 0, buckets: [] });
 
   return (
     <>
