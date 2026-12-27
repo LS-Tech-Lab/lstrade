@@ -813,7 +813,7 @@ async def btc15m_resolve_post(request: Request):
 def run_btc15m_status_job():
     config = Config
     db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
-    return _btc15m_status_impl(config, db, PolymarketClient(config), SpotFeed()))
+    return _btc15m_status_impl(config, db, PolymarketClient(config), SpotFeed())
 
 @app.get("/api/btc15m_status")
 async def btc15m_status_get(request: Request):
