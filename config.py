@@ -801,6 +801,11 @@ class Config:
     # al punto medio del mercado (1.0 = solo modelo, 0.0 = solo mercado).
     KALSHI_VOL_MULT = _float("KALSHI_VOL_MULT", 1.2)
     KALSHI_MODEL_WEIGHT = _float("KALSHI_MODEL_WEIGHT", 0.6)
+    # v2 (27/12/2026): piso de σ (pb/min), retornos mínimos y umbral de divergencia
+    # corta/larga para bajar el peso del modelo en regímenes inestables.
+    KALSHI_VOL_FLOOR_BP = _float("KALSHI_VOL_FLOOR_BP", 2.0)
+    KALSHI_VOL_MIN_RETURNS = _int("KALSHI_VOL_MIN_RETURNS", 10)
+    KALSHI_VOL_DIVERGENCE = _float("KALSHI_VOL_DIVERGENCE", 1.40)
     # Filtros de entrada: valor esperado NETO de comisión por contrato, rango de
     # precio del lado comprado (evita extremos donde la comisión pesa), spread
     # máximo yes_ask-yes_bid y tamaño mínimo disponible al ask.

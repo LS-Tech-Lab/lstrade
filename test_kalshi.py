@@ -32,12 +32,14 @@ def test_parse_helpers():
 
 
 def test_realized_sigma():
+    # v2: con suficientes muestras y precio plano se usa el piso (nunca σ=0).
     flat = [100.0] * 60
-    assert eng.realized_sigma_per_min(flat) is None          # varianza 0
+    assert eng.realized_sigma_per_min(flat) == pytest.approx(eng.VOL_FLOOR)
     assert eng.realized_sigma_per_min([100.0] * 5) is None   # pocos datos
     zig = [100.0 * (1 + 0.001 * (-1) ** i) for i in range(120)]
     s = eng.realized_sigma_per_min(zig)
     assert 0.001 < s < 0.003
+    assert s >= eng.VOL_FLOOR
 
 
 def test_prob_yes_basics():
@@ -60,10 +62,11 @@ def test_prob_yes_basics():
 
 
 def test_prob_is_clamped():
+    # v2: clamp 2–98% (antes 1–99%)
     p = eng.prob_yes("greater", 10, None, spot=60000, sigma_per_min=0.0005, minutes_left=5)
-    assert p == 0.99
+    assert p == eng.P_CEIL == 0.98
     p = eng.prob_yes("greater", 1e9, None, spot=60000, sigma_per_min=0.0005, minutes_left=5)
-    assert p == 0.01
+    assert p == eng.P_FLOOR == 0.02
 
 
 def test_effective_tau_never_collapses():

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 from kalshi_signal_engine import (
     asset_of, build_result_message, build_signal_message, compute_spot_features, evaluate_market,
-    parse_ts, realized_sigma_per_min, select_shadow_rows, shadow_row,
+    parse_ts, realized_sigma_per_min, select_shadow_rows, shadow_row, sigma_parts,
 )
 
 log = logging.getLogger(__name__)
@@ -90,12 +90,15 @@ def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
                 problems.append(f"spot {asset} {'viejo' if closes else 'sin datos'}")
             return None
         series_closes = [c for _, c in closes]
-        sigma = realized_sigma_per_min(series_closes)
-        market_data[asset] = (series_closes[-1], sigma) if sigma else None
+        parts = sigma_parts(series_closes)
+        sigma = parts.get("sigma")  # ya incluye piso y exige ≥10 retornos de 1 min
+        market_data[asset] = (series_closes[-1], sigma, parts) if sigma else None
         if not sigma and report:
-            problems.append(f"volatilidad {asset} no calculable")
+            n = parts.get("n_rets", 0)
+            problems.append(f"volatilidad {asset} no calculable ({n} retornos 1m)")
         try:
             asset_feats[asset] = compute_spot_features(closes)
+            asset_feats[asset]["vol_divergence"] = parts.get("divergence")
         except Exception:
             asset_feats[asset] = {}
         return market_data[asset]
@@ -111,7 +114,7 @@ def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
         if md is None:
             per_series[series] = {"error": "sin precio spot"}
             continue
-        spot_px, sigma = md
+        spot_px, sigma, vol_parts = md
         feats = dict(asset_feats.get(asset, {}))
         btc = asset_feats.get("BTC", {})
         feats["btc_ret_15m"], feats["btc_ret_60m"] = btc.get("ret_15m"), btc.get("ret_60m")
@@ -127,7 +130,7 @@ def run_kalshi_cycle(config, db, client, spot, notifier=None, now=None):
         reasons, found = {}, 0
         for m in markets:
             try:
-                cand, why = evaluate_market(m, series, spot_px, sigma, now, config, fee_multiplier=fee_mult)
+                cand, why = evaluate_market(m, series, spot_px, sigma, now, config, fee_multiplier=fee_mult, vol_parts=vol_parts)
             except Exception as e:  # un mercado malformado no debe tumbar el ciclo entero
                 log.warning(f"Kalshi: mercado {m.get('ticker')} descartado por error: {e}")
                 cand, why = None, "error_de_datos"
