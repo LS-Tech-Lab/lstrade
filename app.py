@@ -779,20 +779,20 @@ async def _kalshi_endpoint(request: Request, job):
         return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
 
 # ────────────────────────────────────────────────────────────────────
-# BTC "Up or Down" 15 min en Polymarket — SOMBRA (26/12/2026). Crons con Bearer CRON_SECRET:
+# BTC "Up or Down" 15 min en Polymarket — PAPER (equity $10, stake $1). Crons Bearer CRON_SECRET:
 #   /api/btc15m_cycle    -> cada 2 min (*/2 * * * *)
-#   /api/btc15m_resolve  -> cada 5 min (3,8,13,18,23,28,33,38,43,48,53,58 * * * *)
-# Ver btc15m_engine.py / btc15m_cycle.py. No envía órdenes ni abre señales.
+#   /api/btc15m_resolve  -> cada 5 min
+# Ver btc15m_engine.py / btc15m_cycle.py. Simula P&L; no envía órdenes on-chain.
 # ────────────────────────────────────────────────────────────────────
 def run_btc15m_cycle_job():
     config = Config
     db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
-    return _btc15m_cycle_impl(config, db, PolymarketClient(config), SpotFeed())
+    return _btc15m_cycle_impl(config, db, PolymarketClient(config), SpotFeed(), TelegramNotifier(config))
 
 def run_btc15m_resolve_job():
     config = Config
     db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
-    return _btc15m_resolve_impl(config, db, PolymarketClient(config))
+    return _btc15m_resolve_impl(config, db, PolymarketClient(config), notifier=TelegramNotifier(config))
 
 @app.get("/api/btc15m_cycle")
 async def btc15m_cycle_get(request: Request):

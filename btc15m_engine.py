@@ -1,34 +1,19 @@
 """BTC 'Up or Down' de 15 minutos en Polymarket — motor puro (sin red).
 
-Reglas oficiales del mercado (Polymarket / Chainlink):
-  - Resuelve UP si el TWAP de 60 s de Bitcoin (Chainlink BTC/USD) al FINAL del
-    rango de 15 min es >= al TWAP de 60 s al INICIO de ese rango (price_to_beat).
-  - En caso contrario resuelve DOWN.
-  - Fuente única de resolución: stream Chainlink
-    https://data.chain.link/streams/btc-usd-twap-60s-streams
-  - No cuenta el spot de exchanges ni otras referencias: solo ese TWAP.
+Reglas oficiales:
+  UP si el TWAP 60s Chainlink BTC/USD al final del rango ≥ TWAP al inicio (price_to_beat).
+  Fuente: https://data.chain.link/streams/btc-usd-twap-60s-streams
 
-Contratos: slug `btc-updown-15m-<unix_inicio>`, ventanas de 900 s alineadas a epoch.
-
-Modelo (sombra / hold-to-resolution):
-  - P(UP) bajo lognormal con μ=0, tiempo efectivo del TWAP de 60 s (resta ~40 s
-    de varianza cuando T>60).
-  - σ por retornos de 1 min con piso, EWMA y mínimo de muestras (misma lógica
-    robusta que el módulo de señales).
-  - Probabilidad acotada en [2%, 98%].
-  - Mezcla modelo ↔ mid del libro cuando hay desacuerdo grande.
-  - EV neto de comprar al ask (comisión taker Polymarket) y mantener hasta resolver.
-
-No hay scalping ni órdenes reales aquí: el ciclo solo mide modelo vs mercado.
+Operación: papel (señales + equity del módulo `btc15m`), comprar al ask y mantener
+hasta la resolución oficial. Sin scalping en tiempo real.
 """
 import json
 import math
 
 WINDOW_SEC = 900
 SQRT2 = math.sqrt(2.0)
-MODEL_VERSION = "btc15m-chainlink-twap-v2"
+MODEL_VERSION = "btc15m-paper-v1"
 
-# Volatilidad robusta (alineada con kalshi_signal_engine v2)
 VOL_FLOOR_BP_MIN = 2.0
 VOL_FLOOR_PER_MIN = VOL_FLOOR_BP_MIN / 1e4
 VOL_MIN_1M_RETURNS = 10
@@ -41,7 +26,6 @@ def phi(x):
 
 
 def window_start(t):
-    """Inicio de la ventana de 15 min que contiene el timestamp t (unix)."""
     return int(t) // WINDOW_SEC * WINDOW_SEC
 
 
@@ -50,31 +34,18 @@ def slug_for(t0, asset="btc"):
 
 
 def fee_ps(p, rate, exp):
-    """Comisión taker por acción: tasa * (p*(1-p))**exponente. None si no se conoce la tasa."""
     if rate is None or p is None or not (0.0 < p < 1.0):
         return None if rate is None else 0.0
     return rate * (p * (1.0 - p)) ** (exp if exp else 1.0)
 
 
 def eff_time_s(remaining_s):
-    """Segundos efectivos de varianza bajo liquidación por TWAP de 60 s de Chainlink.
-
-    La resolución compara TWAP_final vs TWAP_inicio (price_to_beat). El TWAP final
-    promedia el último minuto: la varianza residual equivale a restar 40 s al
-    horizonte cuando T>60, o T³/10800 cuando T≤60.
-    """
     r = max(float(remaining_s), 0.0)
     return r - 40.0 if r > 60 else r ** 3 / 10800.0
 
 
 def p_up(spot, strike, sigma_per_sec, remaining_s, vol_mult=1.3, p_floor=P_FLOOR, p_ceil=P_CEIL):
-    """P(UP) = Φ(ln(S/K) / (σ·vol_mult·√T_eff)), μ=0.
-
-    Empate (TWAP_final >= price_to_beat) gana UP, como en las reglas de Polymarket.
-    Acotada en [p_floor, p_ceil]. None si faltan datos.
-    `spot` debería aproximar el TWAP Chainlink vigente; si solo hay spot de exchange,
-    es un proxy (el mercado ya incorpora el stream oficial en el precio del contrato).
-    """
+    """P(UP); empate (TWAP_final >= price_to_beat) gana UP."""
     if not spot or spot <= 0 or not strike or strike <= 0 or not sigma_per_sec or sigma_per_sec <= 0:
         return None
     te = eff_time_s(remaining_s)
@@ -85,7 +56,6 @@ def p_up(spot, strike, sigma_per_sec, remaining_s, vol_mult=1.3, p_floor=P_FLOOR
 
 
 def realized_sigma_per_min(closes, short_n=30, long_n=240, half_life_min=20.0):
-    """σ por minuto a partir de cierres de 1 min. Piso + EWMA + mínimo de retornos."""
     only = [float(c) if not isinstance(c, (tuple, list)) else float(c[1]) for c in (closes or [])]
     only = [p for p in only if p and p > 0]
     if len(only) < VOL_MIN_1M_RETURNS + 1:
@@ -114,7 +84,6 @@ def realized_sigma_per_min(closes, short_n=30, long_n=240, half_life_min=20.0):
 
 
 def ev_hold_per_dollar(p_win, ask, rate, exp):
-    """EV por dólar de comprar al ask (taker) y mantener hasta la resolución oficial."""
     if p_win is None or ask is None or not (0.0 < ask < 1.0):
         return None
     fee = fee_ps(ask, rate, exp)
@@ -132,11 +101,6 @@ def _as_list(v):
 
 
 def parse_event(ev, t0):
-    """Evento Gamma -> contrato Up/Down, o None.
-
-    price_to_beat = TWAP Chainlink de 60 s al inicio de la ventana (publicado por Polymarket).
-    winning_outcome solo si el mercado está cerrado y un lado vale >= 0.99.
-    """
     if not isinstance(ev, dict):
         return None
     mk = (ev.get("markets") or [None])[0]
@@ -191,7 +155,6 @@ def mid_of(bid, ask):
 
 
 def blend_p_up(p_model, mid_up, model_weight=0.6):
-    """Mezcla modelo y mid del libro; si discrepan >25¢ baja el peso del modelo."""
     if p_model is None:
         return None
     if mid_up is None or not (0.0 < mid_up < 1.0):
@@ -199,51 +162,123 @@ def blend_p_up(p_model, mid_up, model_weight=0.6):
     w = float(model_weight)
     if abs(p_model - mid_up) > 0.25:
         w = min(w, 0.40)
-    p = w * p_model + (1.0 - w) * mid_up
-    return min(max(p, P_FLOOR), P_CEIL)
+    return min(max(w * p_model + (1.0 - w) * mid_up, P_FLOOR), P_CEIL)
 
 
-def shadow_row(contract, now_ts, spot, sigma_min, books, fee, cfg):
-    """Fila de sombra: P(UP) del modelo (reglas Chainlink TWAP) vs precio del mercado.
+def evaluate_entry(contract, now_ts, spot, sigma_min, books, fee, cfg):
+    """Elige el mejor lado (UP o DOWN) para comprar al ask y mantener hasta resolver.
 
-    books = {"up": {"best_bid","best_ask"}|None, "down": ...}
-    fee = {"rate","exponent"}|None
+    Devuelve (candidato_dict | None, motivo_descarte | None).
     """
-    elapsed = now_ts - contract["t_start"]
+    if not contract or not contract.get("price_to_beat"):
+        return None, "sin_price_to_beat"
+    if not sigma_min or sigma_min <= 0:
+        return None, "sin_volatilidad"
     remaining = contract["t_end"] - now_ts
-    sigma_s = sigma_min / math.sqrt(60.0) if sigma_min else None
+    elapsed = now_ts - contract["t_start"]
+    min_left = getattr(cfg, "BTC15M_MIN_LEFT_S", 180)
+    max_left = getattr(cfg, "BTC15M_MAX_LEFT_S", 720)
+    if remaining < min_left or remaining > max_left:
+        return None, "ventana_de_tiempo"
+    if elapsed < getattr(cfg, "BTC15M_MIN_ELAPSED_S", 60):
+        return None, "muy_temprano"
+
+    sigma_s = sigma_min / math.sqrt(60.0)
     vol_mult = getattr(cfg, "BTC15M_VOL_MULT", 1.3)
-    p_floor = getattr(cfg, "BTC15M_P_FLOOR", P_FLOOR)
-    p_ceil = getattr(cfg, "BTC15M_P_CEIL", P_CEIL)
-    p_model = p_up(spot, contract.get("price_to_beat"), sigma_s, remaining, vol_mult, p_floor, p_ceil) if sigma_s else None
-    up, dn = (books or {}).get("up") or {}, (books or {}).get("down") or {}
-    mid_u = mid_of(up.get("best_bid"), up.get("best_ask"))
-    w = getattr(cfg, "BTC15M_MODEL_WEIGHT", 0.6)
-    pu = blend_p_up(p_model, mid_u, w)
+    p_model = p_up(
+        spot, contract["price_to_beat"], sigma_s, remaining, vol_mult,
+        getattr(cfg, "BTC15M_P_FLOOR", P_FLOOR), getattr(cfg, "BTC15M_P_CEIL", P_CEIL),
+    )
+    if p_model is None:
+        return None, "sin_probabilidad"
+
+    up_book = (books or {}).get("up") or {}
+    dn_book = (books or {}).get("down") or {}
+    mid_u = mid_of(up_book.get("best_bid"), up_book.get("best_ask"))
+    p_blended = blend_p_up(p_model, mid_u, getattr(cfg, "BTC15M_MODEL_WEIGHT", 0.6))
+
     rate = (fee or {}).get("rate")
-    exp = (fee or {}).get("exponent")
-    return {
-        "slug": contract["slug"],
-        "condition_id": contract.get("condition_id"),
-        "t_start": contract["t_start"],
-        "t_end": contract["t_end"],
-        "elapsed_s": float(elapsed),
-        "price_to_beat": contract.get("price_to_beat"),
-        "ptb_source": contract.get("ptb_source"),
-        "resolution": contract.get("resolution") or "chainlink_btc_usd_twap_60s",
-        "spot": spot,
-        "sigma_min": sigma_min,
-        "vol_mult": vol_mult,
-        "model_p_up": p_model,
-        "blended_p_up": pu,
-        "bid_up": up.get("best_bid"),
-        "ask_up": up.get("best_ask"),
-        "bid_down": dn.get("best_bid"),
-        "ask_down": dn.get("best_ask"),
-        "mid_up": mid_u,
-        "fee_rate": rate,
-        "fee_exponent": exp,
-        "ev_up_net": ev_hold_per_dollar(pu, up.get("best_ask"), rate, exp),
-        "ev_down_net": ev_hold_per_dollar(None if pu is None else 1.0 - pu, dn.get("best_ask"), rate, exp),
-        "model_version": MODEL_VERSION,
-    }
+    exp = (fee or {}).get("exponent") or 1.0
+    min_price = getattr(cfg, "BTC15M_MIN_PRICE", 0.15)
+    max_price = getattr(cfg, "BTC15M_MAX_PRICE", 0.85)
+    max_spread = getattr(cfg, "BTC15M_MAX_SPREAD", 0.05)
+    min_ev = getattr(cfg, "BTC15M_MIN_EV_NET", 0.04)
+
+    best = None
+    for side, p_side, book, token in (
+        ("UP", p_blended, up_book, contract["token_up"]),
+        ("DOWN", 1.0 - p_blended if p_blended is not None else None, dn_book, contract["token_down"]),
+    ):
+        if p_side is None:
+            continue
+        ask = book.get("best_ask")
+        bid = book.get("best_bid")
+        if ask is None or not (min_price <= ask <= max_price):
+            continue
+        if bid is not None and (ask - bid) > max_spread:
+            continue
+        fee = fee_ps(ask, rate, exp) or 0.0
+        eff = ask + fee
+        ev = p_side - eff  # EV por contrato (pago $1 si gana)
+        if ev < min_ev:
+            continue
+        if best is None or ev > best["ev_net"]:
+            best = {
+                "slug": contract["slug"],
+                "condition_id": contract.get("condition_id"),
+                "token_id": token,
+                "side": side,
+                "direction": side,  # alias
+                "my_prob": round(p_side, 4),
+                "model_p_up": round(p_model, 4),
+                "blended_p_up": round(p_blended, 4) if p_blended is not None else None,
+                "market_price": round(ask, 4),
+                "fee_per_share": round(fee, 5),
+                "eff_price": round(eff, 5),
+                "ev_net": round(ev, 4),
+                "bid": bid,
+                "ask": ask,
+                "spot": spot,
+                "price_to_beat": contract["price_to_beat"],
+                "sigma_min": sigma_min,
+                "remaining_s": round(remaining, 1),
+                "t_start": contract["t_start"],
+                "t_end": contract["t_end"],
+                "close_time": contract["t_end"],  # unix; cycle formatea ISO
+                "model_version": MODEL_VERSION,
+                "resolution": "chainlink_btc_usd_twap_60s",
+            }
+    if best is None:
+        return None, "sin_edge"
+    return best, None
+
+
+def build_signal_message(c, cfg):
+    stake = getattr(cfg, "BTC15M_STAKE_USD", 1.0)
+    lines = [
+        f"🪙 *POLYMARKET BTC 15m (papel)*",
+        "",
+        f"🟢 *SEÑAL: COMPRAR {c['side']}*",
+        f"   Contrato: `{c['slug']}`",
+        f"   Prob modelo: {c['my_prob']*100:.0f}%  ·  Ask: {c['market_price']*100:.0f}¢",
+        f"   EV neto: {c['ev_net']*100:+.1f}¢/contrato  ·  Stake: ${stake:.2f}",
+        f"   Spot≈{c['spot']:,.0f}  ·  a superar {c['price_to_beat']:,.0f}",
+        f"   Quedan {c['remaining_s']/60:.1f} min · Chainlink TWAP 60s",
+        "",
+        f"🔗 https://polymarket.com/event/{c['slug']}",
+    ]
+    return "\n".join(lines)
+
+
+def build_result_message(sig, outcome, new_equity=None):
+    won = outcome == "win"
+    eff = sig.get("eff_price") or sig.get("market_price") or 0
+    ret = ((1 - eff) / eff * 100) if (won and eff > 0) else -100.0
+    lines = [
+        f"{'✅' if won else '🛑'} *BTC 15m resuelto* — {sig.get('side')} ({'ganó' if won else 'perdió'})",
+        f"   `{sig.get('slug')}`",
+        f"   Entrada: ${eff:.3f} → {'+'+format(ret,'.0f') if won else format(ret,'.0f')}%",
+    ]
+    if new_equity is not None:
+        lines.append(f"   Equity módulo btc15m: ${new_equity:,.2f}")
+    return "\n".join(lines)

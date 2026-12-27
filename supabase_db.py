@@ -142,7 +142,7 @@ class SupabaseDatabase:
 
     def apply_binary_signal_pnl(self, module, my_prob, market_price, outcome, exit_price=None,
                                  signal_id=None, signal_table=None, drawdown_mult=1.0,
-                                 min_stake_usd=None):
+                                 min_stake_usd=None, default_equity=20.0):
         """
         NUEVO (07/09/2026, pedido del usuario): simula el equity de un
         módulo de mercados binarios (clima, MLB -- ambos con my_prob/
@@ -195,7 +195,7 @@ class SupabaseDatabase:
             # el resto de los módulos no pasa nada y sigue con Config.MIN_STAKE_USD.
             "p_min_stake_usd": Config.MIN_STAKE_USD if min_stake_usd is None else min_stake_usd,
             "p_hard_cap_pct": Config.HARD_CAP_PCT,
-            "p_default": 20.0,
+            "p_default": float(default_equity),
         }).execute())
         data = result.data or {}
         new_equity, stake, pnl = data.get("new_equity"), data.get("stake", 0.0), data.get("pnl", 0.0)
@@ -935,6 +935,30 @@ class SupabaseDatabase:
     # ── BTC 15 min en Polymarket (sombra, 26/12/2026) ──────────────────
     def insert_btc15m_shadow(self, row):
         _with_retry(lambda: self.client.table("btc15m_shadow").insert(row).execute())
+
+    def insert_btc15m_signal(self, row):
+        """Inserta señal de paper BTC15m. Unique por slug abierto; None si duplicado."""
+        try:
+            res = _with_retry(lambda: self.client.table("btc15m_signals").insert(row).execute())
+            return (res.data or [True])[0]
+        except Exception as e:
+            msg = str(e).lower()
+            if "duplicate" in msg or "unique" in msg:
+                return None
+            raise
+
+    def get_open_btc15m_signals(self):
+        res = _with_retry(lambda: self.client.table("btc15m_signals").select("*").is_("outcome", "null").order("ts_signaled", desc=False).execute())
+        return res.data or []
+
+    def resolve_btc15m_signal(self, signal_id, outcome):
+        """Marca outcome (win|loss|void). False si otro proceso ya la cerró."""
+        res = _with_retry(lambda: self.client.table("btc15m_signals").update({
+            "outcome": outcome, "ts_resolved": _now_iso(),
+        }).eq("id", signal_id).is_("outcome", "null").execute())
+        return bool(res.data)
+
+
 
     def get_btc15m_last_shadow_ts(self, slug):
         """Epoch (s) de la última fila de ese contrato, o None."""

@@ -640,15 +640,25 @@ class Config:
 
     # NUEVO (26/12/2026): sombra de BTC "Up or Down" 15 min en Polymarket (modelo del repo
     # robot-polymarket, ver btc15m_engine.py). Solo mide modelo vs mercado: NO abre señales ni opera.
-    # Sombra Polymarket BTC Up/Down 15m — resolución Chainlink TWAP 60s (no Kalshi).
+    # Polymarket BTC Up/Down 15m — paper trading (Chainlink TWAP 60s). No Kalshi.
     BTC15M_ENABLED = _bool("BTC15M_ENABLED", True)
-    BTC15M_VOL_MULT = _float("BTC15M_VOL_MULT", 1.3)        # volatilidad x1.3 (lado prudente)
+    BTC15M_STARTING_EQUITY = _float("BTC15M_STARTING_EQUITY", 10.0)  # equity inicial del módulo
+    BTC15M_STAKE_USD = _float("BTC15M_STAKE_USD", 1.0)              # piso de stake por señal ($1)
+    BTC15M_MAX_OPEN = _int("BTC15M_MAX_OPEN", 3)
+    BTC15M_MIN_EV_NET = _float("BTC15M_MIN_EV_NET", 0.04)
+    BTC15M_MIN_PRICE = _float("BTC15M_MIN_PRICE", 0.15)
+    BTC15M_MAX_PRICE = _float("BTC15M_MAX_PRICE", 0.85)
+    BTC15M_MAX_SPREAD = _float("BTC15M_MAX_SPREAD", 0.05)
+    BTC15M_MIN_LEFT_S = _float("BTC15M_MIN_LEFT_S", 180)   # no entrar con <3 min
+    BTC15M_MAX_LEFT_S = _float("BTC15M_MAX_LEFT_S", 720)   # ni con >12 min
+    BTC15M_VOL_MULT = _float("BTC15M_VOL_MULT", 1.3)
     BTC15M_P_FLOOR = _float("BTC15M_P_FLOOR", 0.02)
     BTC15M_P_CEIL = _float("BTC15M_P_CEIL", 0.98)
-    BTC15M_MODEL_WEIGHT = _float("BTC15M_MODEL_WEIGHT", 0.6)  # mezcla modelo vs mid del CLOB
-    BTC15M_MIN_ELAPSED_S = _float("BTC15M_MIN_ELAPSED_S", 60)    # no se mide en el primer minuto
-    BTC15M_MAX_ELAPSED_S = _float("BTC15M_MAX_ELAPSED_S", 840)   # ni en el último minuto
-    BTC15M_MIN_GAP_S = _float("BTC15M_MIN_GAP_S", 270)           # <= ~3 filas por contrato
+    BTC15M_MODEL_WEIGHT = _float("BTC15M_MODEL_WEIGHT", 0.6)
+    BTC15M_MIN_ELAPSED_S = _float("BTC15M_MIN_ELAPSED_S", 60)
+    BTC15M_MAX_ELAPSED_S = _float("BTC15M_MAX_ELAPSED_S", 840)
+    BTC15M_MIN_GAP_S = _float("BTC15M_MIN_GAP_S", 270)  # legado sombra; ya no limita entradas
+    BTC15M_NOTIFY = _bool("BTC15M_NOTIFY", True)
 
     # AUDITORÍA (09/09/2026, pedido del usuario -- backtest de calibración
     # sobre 51 señales de MLB ya resueltas): el modelo de estimate_win_probability()

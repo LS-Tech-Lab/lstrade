@@ -1,27 +1,22 @@
-"""Ciclo y resolutor de la SOMBRA de BTC 15 min en Polymarket (solo lectura).
+"""Ciclo y resolutor de PAPER TRADING: Polymarket BTC Up/Down 15 min.
 
-Único mercado soportado:
-  Polymarket · Bitcoin Up or Down · 15 minutos
-  Resolución: TWAP 60 s Chainlink BTC/USD al final >= TWAP al inicio (price_to_beat) → UP
-  Fuente: https://data.chain.link/streams/btc-usd-twap-60s-streams
+  /api/btc15m_cycle    abre a lo sumo 1 señal por contrato si hay EV neto ≥ umbral
+  /api/btc15m_resolve  marca win/loss con el outcome oficial y aplica P&L al equity
 
-Endpoints:
-  /api/btc15m_cycle    cada ~2 min: contrato en curso, libro, fee, spot → fila sombra
-  /api/btc15m_resolve  cada ~5 min: resultado oficial UP/DOWN en filas vencidas
-
-Con BTC15M_ENABLED=false no hace nada. No envía órdenes ni gestiona P&L: mide si el
-modelo (Chainlink TWAP) le gana al precio del CLOB (Brier / EV neto).
-
-Kalshi queda desactivado por defecto (KALSHI_ENABLED=false): este módulo no opera allí.
+Módulo de equity: `btc15m` (arranque $10, stake piso $1).
+Resolución: Chainlink BTC/USD TWAP 60s (reglas Polymarket).
+Kalshi no se usa.
 """
 import logging
 from datetime import datetime, timezone
 
 from btc15m_engine import (
-    window_start, slug_for, parse_event, shadow_row, realized_sigma_per_min, MODEL_VERSION,
+    MODEL_VERSION, window_start, slug_for, parse_event, evaluate_entry,
+    realized_sigma_per_min, build_signal_message, build_result_message,
 )
 
 log = logging.getLogger("btc15m_cycle")
+MODULE = "btc15m"
 SPOT_MAX_AGE_S = 180
 
 
@@ -47,24 +42,22 @@ def _fetch_event(client, slug, timeout=8):
         return None
 
 
-def run_btc15m_cycle(config, db, client, spot, now=None):
-    """Una muestra sombra del contrato BTC Up/Down de 15 min en curso en Polymarket."""
+def run_btc15m_cycle(config, db, client, spot, notifier=None, now=None):
     if not getattr(config, "BTC15M_ENABLED", False):
         return {"status": "disabled"}
     now = now or _now()
     t = now.timestamp()
     t0 = window_start(t)
-    elapsed = t - t0
-    if not (
-        getattr(config, "BTC15M_MIN_ELAPSED_S", 60)
-        <= elapsed
-        <= getattr(config, "BTC15M_MAX_ELAPSED_S", 840)
-    ):
-        return {"status": "skip", "reason": f"fuera de la ventana útil ({elapsed:.0f}s)"}
+    slug = slug_for(t0)
 
-    last = db.get_btc15m_last_shadow_ts(slug_for(t0))
-    if last is not None and t - last < getattr(config, "BTC15M_MIN_GAP_S", 270):
-        return {"status": "skip", "reason": "ya hay una fila reciente de este contrato"}
+    open_sigs = db.get_open_btc15m_signals()
+    max_open = int(getattr(config, "BTC15M_MAX_OPEN", 3))
+    if len(open_sigs) >= max_open:
+        return {"status": "ok", "new_signals": 0, "reason": "max_open", "open": len(open_sigs)}
+
+    # Una sola posición por contrato (slug)
+    if any(s.get("slug") == slug for s in open_sigs):
+        return {"status": "ok", "new_signals": 0, "reason": "ya_hay_señal_en_este_contrato", "slug": slug}
 
     closes = spot.get_closes_1m("BTC")
     if not closes or t - closes[-1][0] > SPOT_MAX_AGE_S:
@@ -72,78 +65,146 @@ def run_btc15m_cycle(config, db, client, spot, now=None):
     series = [c for _, c in closes]
     sigma = realized_sigma_per_min(series)
     if not sigma:
-        n = max(0, len(series) - 1)
-        return {
-            "status": "error",
-            "detail": f"volatilidad no calculable ({n} retornos 1m; mínimo 10)",
-        }
+        return {"status": "error", "detail": "volatilidad no calculable (mín. 10 retornos 1m)"}
 
-    ev = _fetch_event(client, slug_for(t0))
+    ev = _fetch_event(client, slug)
     contract = parse_event(ev, t0) if ev else None
     if not contract:
-        return {"status": "error", "detail": "contrato btc-updown-15m no encontrado en Gamma"}
+        return {"status": "error", "detail": "contrato no encontrado en Gamma"}
     if not contract.get("price_to_beat"):
-        return {
-            "status": "skip",
-            "reason": "Polymarket aún no publica price_to_beat (TWAP Chainlink de inicio)",
-        }
+        return {"status": "skip", "reason": "sin price_to_beat (TWAP inicio aún no publicado)"}
 
     books = {
         "up": client.fetch_order_book_snapshot(contract["token_up"], timeout=6),
         "down": client.fetch_order_book_snapshot(contract["token_down"], timeout=6),
     }
-    if not books["up"] and not books["down"]:
-        return {"status": "error", "detail": "libro CLOB no disponible"}
     fee = (
         client.fetch_market_fee_details(contract["condition_id"], timeout=6)
-        if contract.get("condition_id")
-        else None
+        if contract.get("condition_id") else None
     )
 
-    row = shadow_row(contract, t, series[-1], sigma, books, fee, config)
-    db.insert_btc15m_shadow(row)
+    cand, why = evaluate_entry(contract, t, series[-1], sigma, books, fee, config)
+    if cand is None:
+        return {
+            "status": "ok",
+            "new_signals": 0,
+            "reason": why,
+            "slug": slug,
+            "model_version": MODEL_VERSION,
+        }
+
+    close_iso = datetime.fromtimestamp(cand["t_end"], tz=timezone.utc).isoformat()
+    row = {
+        "slug": cand["slug"],
+        "condition_id": cand.get("condition_id"),
+        "token_id": cand.get("token_id"),
+        "side": cand["side"],
+        "my_prob": cand["my_prob"],
+        "model_p_up": cand.get("model_p_up"),
+        "market_price": cand["market_price"],
+        "fee_per_share": cand.get("fee_per_share"),
+        "eff_price": cand["eff_price"],
+        "ev_net": cand["ev_net"],
+        "spot": cand["spot"],
+        "price_to_beat": cand["price_to_beat"],
+        "sigma_min": cand["sigma_min"],
+        "remaining_s": cand["remaining_s"],
+        "t_start": cand["t_start"],
+        "t_end": cand["t_end"],
+        "close_time": close_iso,
+        "model_version": MODEL_VERSION,
+    }
+    saved = db.insert_btc15m_signal(row)
+    if not saved:
+        return {"status": "ok", "new_signals": 0, "reason": "duplicado_o_no_insertado", "slug": slug}
+
+    if notifier is not None and getattr(notifier, "enabled", False) and getattr(config, "BTC15M_NOTIFY", True):
+        try:
+            notifier.send_message(build_signal_message(cand, config))
+        except Exception as e:
+            log.warning(f"btc15m: aviso Telegram falló: {e}")
+
     return {
         "status": "ok",
         "venue": "polymarket",
-        "resolution": "chainlink_btc_usd_twap_60s",
-        "slug": contract["slug"],
-        "price_to_beat": contract["price_to_beat"],
-        "model_p_up": row.get("model_p_up"),
-        "blended_p_up": row.get("blended_p_up"),
-        "mid_up": row.get("mid_up"),
-        "ev_up_net": row.get("ev_up_net"),
-        "ev_down_net": row.get("ev_down_net"),
+        "new_signals": 1,
+        "side": cand["side"],
+        "ev_net": cand["ev_net"],
+        "slug": slug,
+        "stake_usd": getattr(config, "BTC15M_STAKE_USD", 1.0),
         "model_version": MODEL_VERSION,
     }
 
 
-def run_btc15m_resolve(config, db, client, now=None):
-    """Marca UP/DOWN oficiales (outcomePrices) en filas de contratos ya cerrados."""
+def run_btc15m_resolve(config, db, client, notifier=None, now=None):
     if not getattr(config, "BTC15M_ENABLED", False):
         return {"status": "disabled"}
+    from risk_manager import module_drawdown_mult
+
     now = now or _now()
     t = now.timestamp()
-    resolved, pending, errors = 0, 0, 0
-    for slug, t_end in db.get_btc15m_unresolved(before_ts=t - 20):
-        ev = _fetch_event(client, slug)
+    open_sigs = db.get_open_btc15m_signals()
+    resolved, still_open, errors = [], 0, 0
+
+    for sig in open_sigs:
+        t_end = sig.get("t_end") or 0
+        if t < float(t_end) + 15:  # margen post-cierre para que Gamma publique outcome
+            still_open += 1
+            continue
+        slug = sig.get("slug")
+        if not slug:
+            still_open += 1
+            continue
         try:
             t0 = int(slug.rsplit("-", 1)[1])
         except (IndexError, ValueError):
             errors += 1
             continue
+        ev = _fetch_event(client, slug)
         c = parse_event(ev, t0) if ev else None
-        if c and c.get("winning_outcome"):
-            db.resolve_btc15m_slug(slug, 1 if c["winning_outcome"] == "UP" else 0)
-            resolved += 1
-        elif t > t_end + 3600:
-            db.resolve_btc15m_slug(slug, None, expired=True)
-            errors += 1
-        else:
-            pending += 1
+        win_side = c.get("winning_outcome") if c else None
+        if win_side not in ("UP", "DOWN"):
+            if t > float(t_end) + 3600:
+                db.resolve_btc15m_signal(sig["id"], "void")
+                errors += 1
+            else:
+                still_open += 1
+            continue
+
+        bought = sig.get("side")
+        outcome = "win" if bought == win_side else "loss"
+        if not db.resolve_btc15m_signal(sig["id"], outcome):
+            continue
+
+        new_equity = None
+        try:
+            dd_mult = module_drawdown_mult(config, db, MODULE)
+            new_equity = db.apply_binary_signal_pnl(
+                MODULE,
+                sig.get("my_prob") or 0.5,
+                sig.get("eff_price") or sig.get("market_price") or 0.5,
+                outcome,
+                signal_id=sig["id"],
+                signal_table="btc15m_signals",
+                drawdown_mult=dd_mult,
+                min_stake_usd=getattr(config, "BTC15M_STAKE_USD", 1.0),
+                default_equity=getattr(config, "BTC15M_STARTING_EQUITY", 10.0),
+            )
+        except Exception as e:
+            log.error(f"btc15m: P&L señal {sig.get('id')}: {e}")
+
+        resolved.append({"slug": slug, "side": bought, "outcome": outcome})
+        if notifier is not None and getattr(notifier, "enabled", False) and getattr(config, "BTC15M_NOTIFY", True):
+            try:
+                notifier.send_message(build_result_message(sig, outcome, new_equity))
+            except Exception as e:
+                log.warning(f"btc15m: aviso resolución falló: {e}")
+
     return {
         "status": "ok",
         "venue": "polymarket",
-        "resolved": resolved,
-        "pending": pending,
-        "expired": errors,
+        "resolved": len(resolved),
+        "pending": still_open,
+        "void_or_error": errors,
+        "details": resolved,
     }
