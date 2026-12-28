@@ -1,7 +1,16 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { CRYPTO_BASE_RESET_TS, CRYPTO_RESET_STATE_KEY, laterTs } from "../../../lib/equityReset.mjs";
-import { computeBtc15mBreakdown, computeBtc15mCalibration, computeBtc15mStats } from "../../../lib/btc15mStats.mjs";
+import {
+  computeBtc15mBreakdown,
+  computeBtc15mCalibration,
+  computeBtc15mStats,
+  computeBtc15mByRemaining,
+  computeBtc15mByPriceBand,
+  computeBtc15mBySigma,
+  computeBtc15mByDistance,
+  computeBtc15mEdgeSeries,
+} from "../../../lib/btc15mStats.mjs";
 import categorySpec from "../../../polymarket_categories.json";
 
 // FIX: sin esto, Next.js puede pre-renderizar este route handler como
@@ -1023,6 +1032,11 @@ async function buildPayload() {
       btc15m_calibration: btc15mResolvedRes.error ? { n: 0, buckets: [] } : computeBtc15mCalibration(btc15mResolved),
       btc15m_breakdown: btc15mResolvedRes.error ? [] : computeBtc15mBreakdown(btc15mResolved),
       btc15m_by_window: btc15mResolvedRes.error ? [] : computeByWindow(btc15mResolved, "ts_resolved", (r) => ({ stats: computeBtc15mStats(r), calibration: computeBtc15mCalibration(r) })),
+      btc15m_by_remaining: btc15mResolvedRes.error ? [] : computeBtc15mByRemaining(btc15mResolved),
+      btc15m_by_price: btc15mResolvedRes.error ? [] : computeBtc15mByPriceBand(btc15mResolved),
+      btc15m_by_sigma: btc15mResolvedRes.error ? [] : computeBtc15mBySigma(btc15mResolved),
+      btc15m_by_distance: btc15mResolvedRes.error ? [] : computeBtc15mByDistance(btc15mResolved),
+      btc15m_edge_series: btc15mResolvedRes.error ? [] : computeBtc15mEdgeSeries(btc15mResolved),
       mlb_by_window: mlbResolvedRes.error ? [] : computeByWindow(mlbResolved, "ts_resolved", (r) => ({ stats: computeMlbStats(r), calibration: computeMlbCalibration(r) })),
       weather_by_window: weatherResolvedRes.error ? [] : computeByWindow(weatherResolved, "ts_resolved", (r) => ({ stats: computeWeatherStats(r), calibration: computeWeatherCalibration(r) })),
       crypto_stats_by_confidence: closedTradesRes.error ? {} : computeStatsByConfidence(closedTradesRes.data || []),

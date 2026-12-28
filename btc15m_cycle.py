@@ -20,6 +20,58 @@ MODULE = "btc15m"
 SPOT_MAX_AGE_S = 180
 
 
+def _bump_skip(db, reason):
+    """Acumula motivos de no-entrada en bot_state (histograma del panel)."""
+    if db is None or not reason:
+        return
+    try:
+        raw = db.get_state("btc15m_skip_tally") or "{}"
+        import json as _json
+        data = _json.loads(raw) if isinstance(raw, str) else (raw or {})
+        if not isinstance(data, dict):
+            data = {}
+        data[reason] = int(data.get(reason) or 0) + 1
+        data["_updated"] = _now().isoformat()
+        db.set_state("btc15m_skip_tally", _json.dumps(data))
+    except Exception as e:
+        log.debug(f"skip tally: {e}")
+
+
+def _log_shadow(db, contract, spot_px, sigma, books, fee, diag, config):
+    """Registro métrico (no opera) para calibración / Brier sombra."""
+    if db is None or not contract:
+        return
+    try:
+        up = (books or {}).get("up") or {}
+        dn = (books or {}).get("down") or {}
+        row = {
+            "slug": contract.get("slug"),
+            "condition_id": contract.get("condition_id"),
+            "t_start": contract.get("t_start"),
+            "t_end": contract.get("t_end"),
+            "elapsed_s": diag.get("elapsed_s"),
+            "price_to_beat": contract.get("price_to_beat"),
+            "ptb_source": contract.get("ptb_source"),
+            "spot": spot_px,
+            "sigma_min": sigma,
+            "vol_mult": getattr(config, "BTC15M_VOL_MULT", 1.3),
+            "model_p_up": diag.get("model_p_up"),
+            "bid_up": up.get("best_bid"),
+            "ask_up": up.get("best_ask"),
+            "bid_down": dn.get("best_bid"),
+            "ask_down": dn.get("best_ask"),
+            "mid_up": diag.get("mid_up"),
+            "fee_rate": (fee or {}).get("rate"),
+            "fee_exponent": (fee or {}).get("exponent"),
+            "ev_up_net": (diag.get("up") or {}).get("ev_net"),
+            "ev_down_net": (diag.get("down") or {}).get("ev_net"),
+        }
+        db.insert_btc15m_shadow(row)
+    except Exception as e:
+        log.debug(f"shadow log: {e}")
+
+
+
 def _now():
     return datetime.now(timezone.utc)
 
@@ -53,10 +105,12 @@ def run_btc15m_cycle(config, db, client, spot, notifier=None, now=None):
     open_sigs = db.get_open_btc15m_signals()
     max_open = int(getattr(config, "BTC15M_MAX_OPEN", 3))
     if len(open_sigs) >= max_open:
+        _bump_skip(db, "max_open")
         return {"status": "ok", "new_signals": 0, "reason": "max_open", "open": len(open_sigs)}
 
     # Una sola posición por contrato (slug)
     if any(s.get("slug") == slug for s in open_sigs):
+        _bump_skip(db, "ya_hay_señal_en_este_contrato")
         return {"status": "ok", "new_signals": 0, "reason": "ya_hay_señal_en_este_contrato", "slug": slug}
 
     closes = spot.get_closes_1m("BTC")
@@ -84,7 +138,15 @@ def run_btc15m_cycle(config, db, client, spot, notifier=None, now=None):
     )
 
     cand, why = evaluate_entry(contract, t, series[-1], sigma, books, fee, config)
+    # Sombra métrica + histograma de skips (no bloquea el cycle)
+    try:
+        from btc15m_engine import diagnose_market
+        diag = diagnose_market(contract, t, series[-1], sigma, books, fee, config)
+        _log_shadow(db, contract, series[-1], sigma, books, fee, diag, config)
+    except Exception as e:
+        log.debug(f"diagnose/shadow: {e}")
     if cand is None:
+        _bump_skip(db, why or "sin_edge")
         return {
             "status": "ok",
             "new_signals": 0,
@@ -214,6 +276,23 @@ def run_btc15m_status(config, db, client, spot, now=None):
         base["would_trade"] = False
         base["skip_reason"] = "max_open"
     base["polymarket_url"] = f"https://polymarket.com/event/{slug}"
+    # Sparkline: últimos cierres 1m (máx 30)
+    try:
+        base["spot_series"] = [{"ts": int(ts), "px": float(px)} for ts, px in closes[-30:]]
+    except Exception:
+        base["spot_series"] = []
+    try:
+        import json as _json
+        raw = db.get_state("btc15m_skip_tally") if db is not None else None
+        base["skip_tally"] = _json.loads(raw) if isinstance(raw, str) and raw else (raw if isinstance(raw, dict) else {})
+    except Exception:
+        base["skip_tally"] = {}
+    if base.get("has_open_on_slug"):
+        base["gate_label"] = "abierta"
+    elif base.get("would_trade"):
+        base["gate_label"] = "edge"
+    elif not base.get("gate_label"):
+        base["gate_label"] = base.get("skip_reason") or "evaluando"
     return base
 
 

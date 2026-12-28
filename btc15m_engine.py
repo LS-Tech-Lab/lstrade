@@ -386,10 +386,10 @@ def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
         out["my_prob"] = cand["my_prob"]
         out["market_price"] = cand["market_price"]
         out["skip_reason"] = None
+        out["gate_label"] = "edge"
     else:
         out["would_trade"] = False
         out["skip_reason"] = why or "sin_edge"
-        # Best EV side for display even if below threshold
         for s in (out["up"], out["down"]):
             if s and s.get("ev_net") is not None:
                 if out["ev_net"] is None or s["ev_net"] > out["ev_net"]:
@@ -397,6 +397,27 @@ def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
                     out["side"] = s["side"]
                     out["my_prob"] = s["prob"]
                     out["market_price"] = s["ask"]
+        reason = out["skip_reason"]
+        if reason in ("ventana_de_tiempo", "muy_temprano"):
+            out["gate_label"] = "fuera_ventana"
+        elif reason == "sin_price_to_beat":
+            out["gate_label"] = "sin_ptb"
+        elif reason in ("sin_volatilidad", "sin_probabilidad"):
+            out["gate_label"] = "datos"
+        else:
+            out["gate_label"] = "sin_edge"
+    # Book raw for mini-orderbook UI
+    out["book_up"] = {
+        "bid": up_book.get("best_bid"),
+        "ask": up_book.get("best_ask"),
+    }
+    out["book_down"] = {
+        "bid": dn_book.get("best_bid"),
+        "ask": dn_book.get("best_ask"),
+    }
+    if out.get("price_to_beat") and out.get("spot"):
+        out["distance"] = out["spot"] - out["price_to_beat"]
+        out["distance_bps"] = (out["distance"] / out["price_to_beat"]) * 10000.0
     return out
 
 
