@@ -1025,6 +1025,8 @@ async function buildPayload() {
       halt_reason: stateMap.halt_reason || null,
       halted_since: stateMap.halt_ts ? new Date(parseFloat(stateMap.halt_ts) * 1000).toISOString() : null,
       last_cycle: (() => { try { return stateMap.last_cycle ? JSON.parse(stateMap.last_cycle) : null; } catch { return null; } })(),
+      crypto_skip_tally: (() => { try { return stateMap.crypto_skip_tally ? JSON.parse(stateMap.crypto_skip_tally) : {}; } catch { return {}; } })(),
+      crypto_last_cycle: (() => { try { return stateMap.crypto_last_cycle ? JSON.parse(stateMap.crypto_last_cycle) : null; } catch { return null; } })(),
       pending: pendingRes.data || [],
       // Nombres de las secciones que fallaron al cargar (ver namedResults
       // arriba) — vacío no dice "no hay datos", significa "sí cargó y

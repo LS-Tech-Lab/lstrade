@@ -34,7 +34,7 @@ from fastapi.responses import JSONResponse
 from config import Config
 from supabase_db import SupabaseDatabase
 from exchange_client import ExchangeClient
-from signal_engine import compute_indicator_snapshot, generate_signal
+from signal_engine import compute_indicator_snapshot, generate_signal, evaluate_crypto_setup
 from risk_manager import RiskManager, format_blocked_message, module_drawdown_mult
 from trade_planner import compute_plan
 from telegram_notifier import TelegramNotifier
@@ -322,6 +322,39 @@ def build_memo_markdown(symbol, signal, risk_report, plan, deadline_seconds=None
         header=header, footer=footer,
     )
 
+
+def _bump_crypto_skip(db, reason, n=1):
+    """Acumula motivos de no-entrada cripto en bot_state (histograma del panel)."""
+    if db is None or not reason:
+        return
+    import json
+    try:
+        raw = db.get_state("crypto_skip_tally") or "{}"
+        data = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        if not isinstance(data, dict):
+            data = {}
+        data[reason] = int(data.get(reason) or 0) + int(n)
+        from datetime import datetime, timezone
+        data["_updated"] = datetime.now(timezone.utc).isoformat()
+        db.set_state("crypto_skip_tally", json.dumps(data))
+    except Exception:
+        pass
+
+
+def _save_crypto_last_cycle(db, payload):
+    """Último ciclo cripto (diagnóstico) para el panel."""
+    if db is None:
+        return
+    import json
+    try:
+        from datetime import datetime, timezone
+        payload = dict(payload or {})
+        payload["ts"] = datetime.now(timezone.utc).isoformat()
+        db.set_state("crypto_last_cycle", json.dumps(payload, default=str))
+    except Exception:
+        pass
+
+
 def run_cycle():
     config = Config
 
@@ -453,6 +486,8 @@ def run_cycle():
     best_signal, best_symbol = None, None
     errors = []
     snapshots = []
+    skip_reasons = {}   # motivo -> conteo en este ciclo
+    per_symbol_why = {}  # símbolo -> motivo (muestra del ciclo)
 
     btc_bias = None
     btc_momentum_val = None   # NUEVO (19/12/2026): se guarda en la operación para medir régimen vs. resultado
@@ -500,7 +535,9 @@ def run_cycle():
         # (0.03) sin ningún knob para subirlo -- ver config.CRYPTO_MIN_SCORE.
         # Acciones: sin filtro de sesgo BTC salvo que STOCK_USE_BTC_BIAS=true.
         _bias = btc_bias if (not config.is_stock(symbol) or config.STOCK_USE_BTC_BIAS) else None
-        signal = generate_signal(
+        # 28/12/2026: evaluate_crypto_setup para loguear el motivo de descarte
+        # por símbolo (histograma crypto_skip_tally en el panel).
+        signal, why, _diag = evaluate_crypto_setup(
             candles,
             higher_tf_candles=higher_tf_candles,
             btc_bias=_bias,
@@ -517,8 +554,12 @@ def run_cycle():
         # que la cuenta soporta short (margin/futuros) y se decida a
         # propósito, ALLOW_SHORT=true la vuelve a habilitar.
         if signal and signal["direction"] == "SHORT" and not config.ALLOW_SHORT:
+            why = "short_no_permitido"
             signal = None
-        if signal and (best_signal is None or signal["score"] > best_signal["score"]):
+        if signal is None:
+            skip_reasons[why or "sin_setup"] = skip_reasons.get(why or "sin_setup", 0) + 1
+            per_symbol_why[symbol] = why or "sin_setup"
+        elif best_signal is None or signal["score"] > best_signal["score"]:
             best_signal, best_symbol = signal, symbol
 
     # AUDITORÍA (12/09/2026): antes se hacía un db.record_indicator_snapshot()
@@ -532,8 +573,26 @@ def run_cycle():
             errors.append(f"indicator_snapshots batch: {e}")
 
     if not best_signal:
+        for reason, n in skip_reasons.items():
+            _bump_crypto_skip(db, reason, n)
+        _save_crypto_last_cycle(db, {
+            "status": "no_signal",
+            "equity": equity,
+            "drawdown_pct": dd_pct,
+            "skip_reasons": skip_reasons,
+            "per_symbol_why": per_symbol_why,
+            "scanned": len(per_symbol_why),
+            "errors": errors[:10],
+        })
         _maybe_send_heartbeat(db, notifier, equity, dd_pct, snapshots)
-        return {"status": "no_signal", "equity": equity, "drawdown_pct": dd_pct, "errors": errors}
+        return {
+            "status": "no_signal",
+            "equity": equity,
+            "drawdown_pct": dd_pct,
+            "errors": errors,
+            "skip_reasons": skip_reasons,
+            "scanned": len(per_symbol_why),
+        }
 
     # NUEVO (19/12/2026): régimen de BTC al momento de la señal (momentum a 4h: >+1.5% LONG, <-1.5%
     # SHORT, resto NEUTRAL). Viaja dentro de la señal hasta add_open_trade (incluida la ruta de
@@ -542,6 +601,20 @@ def run_cycle():
     best_signal["btc_momentum"] = round(btc_momentum_val, 5) if btc_momentum_val is not None else None
     notifier.send_alert(f"Señal detectada: {best_symbol} · {best_signal['type']} ({best_signal['direction']})")
     _touch_notification(db)
+    # Los descartes del resto de símbolos del ciclo también cuentan en el histograma
+    for reason, n in skip_reasons.items():
+        _bump_crypto_skip(db, reason, n)
+    _save_crypto_last_cycle(db, {
+        "status": "signal",
+        "symbol": best_symbol,
+        "type": best_signal.get("type"),
+        "direction": best_signal.get("direction"),
+        "score": best_signal.get("score"),
+        "tier": best_signal.get("confidence_tier"),
+        "vol_regime": best_signal.get("volatility_regime"),
+        "skip_reasons": skip_reasons,
+        "scanned": len(per_symbol_why) + 1,
+    })
     try:
         ticker = exchange_client.fetch_ticker(best_symbol)
     except Exception as e:
@@ -557,6 +630,18 @@ def run_cycle():
         notifier.send_message(format_blocked_message(best_symbol, best_signal, failed))
         _touch_notification(db)
         db.log_decision(best_symbol, best_signal, risk_report, None, "blocked")
+        for c in failed:
+            label = (c.get("fail_reason") or c.get("label") or "riesgo").split(":")[0][:80]
+            _bump_crypto_skip(db, f"riesgo:{label}", 1)
+        _save_crypto_last_cycle(db, {
+            "status": "blocked",
+            "symbol": best_symbol,
+            "failed_checks": [c.get("fail_reason") or c.get("label") for c in failed],
+            "signal_type": best_signal.get("type"),
+            "direction": best_signal.get("direction"),
+            "score": best_signal.get("score"),
+            "tier": best_signal.get("confidence_tier"),
+        })
         return {"status": "blocked", "symbol": best_symbol, "failed_checks": failed}
 
     plan = compute_plan(best_signal, risk_report, config)

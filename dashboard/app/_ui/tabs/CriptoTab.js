@@ -380,6 +380,57 @@ function ResetHaltButton({ onReload }) {
   );
 }
 
+
+const CRYPTO_SKIP_LABEL = {
+  volumen_bajo: "Volumen bajo",
+  rsi_sobrecompra: "RSI sobrecompra",
+  rsi_sobreventa: "RSI sobreventa",
+  mtf_contra: "MTF en contra",
+  btc_bias_contra: "Sesgo BTC en contra",
+  score_bajo: "Score bajo (tras costes)",
+  dato_raro_mad: "Dato raro (MAD)",
+  pocas_velas: "Pocas velas",
+  indicadores_incompletos: "Indicadores incompletos",
+  short_no_permitido: "SHORT no permitido",
+  sin_setup: "Sin setup",
+};
+
+function CryptoSkipCard({ tally, lastCycle }) {
+  const rows = Object.entries(tally || {})
+    .filter(([k]) => !k.startsWith("_"))
+    .map(([reason, n]) => ({ reason, n: Number(n) || 0 }))
+    .sort((a, b) => b.n - a.n);
+  const max = Math.max(...rows.map((r) => r.n), 1);
+  return (
+    <div className="card">
+      <h2>Por qué no entra (cripto)</h2>
+      <p className="card-subtitle">
+        Motivos de descarte acumulados por ciclo (bot_state). Sirve para ver si el motor está demasiado estricto o si faltan datos.
+        {lastCycle?.ts && (
+          <> Último ciclo: {lastCycle.status}{lastCycle.symbol ? ` · ${lastCycle.symbol}` : ""} · {new Date(lastCycle.ts).toLocaleString()}.</>
+        )}
+      </p>
+      {rows.length === 0 ? (
+        <p className="empty">Todavía no hay descartes registrados (espera 1–2 ciclos tras el deploy).</p>
+      ) : (
+        <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+          {rows.slice(0, 12).map((r) => (
+            <div key={r.reason}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                <span>{CRYPTO_SKIP_LABEL[r.reason] || r.reason}</span>
+                <span>{r.n}</span>
+              </div>
+              <div style={{ height: 6, borderRadius: 4, background: "var(--border, #222)", overflow: "hidden" }}>
+                <div style={{ width: `${(r.n / max) * 100}%`, height: "100%", background: "var(--acc, #3d8bfd)", borderRadius: 4 }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function CriptoTab({ data, onReload }) {
   const [selectedWindow, setSelectedWindow] = useState("historico");
   const byWindow = data.crypto_by_window || [];
@@ -419,6 +470,7 @@ export default function CriptoTab({ data, onReload }) {
       )}
       {/* En halt el aviso rojo de arriba ya lo dice (y trae el botón de reinicio). */}
       {!data.halted && <PlainSummary halted={data.halted} haltReason={data.halt_reason} stats={data.stats} label="cripto" />}
+      <CryptoSkipCard tally={data.crypto_skip_tally} lastCycle={data.crypto_last_cycle} />
       <WindowSelect byWindow={byWindow} value={selectedWindow} onChange={setSelectedWindow} />
       <PerformanceCard title={`Rendimiento${selectedWin ? ` — ${selectedWin.label}` : ""}`}
         emptyMessage="Sin trades cerrados todavía en esta ventana — las métricas aparecen cuando haya resultados reales."
