@@ -12,7 +12,7 @@ import math
 
 WINDOW_SEC = 900
 SQRT2 = math.sqrt(2.0)
-MODEL_VERSION = "btc15m-paper-v1"
+MODEL_VERSION = "btc15m-manual-v3"
 
 VOL_FLOOR_BP_MIN = 2.0
 VOL_FLOOR_PER_MIN = VOL_FLOOR_BP_MIN / 1e4
@@ -220,15 +220,39 @@ def evaluate_entry(contract, now_ts, spot, sigma_min, books, fee, cfg):
         fee = fee_ps(ask, rate, exp) or 0.0
         eff = ask + fee
         ev = p_side - eff  # EV por contrato (pago $1 si gana)
-        if ev < min_ev:
+        # Umbral EV: manual usa buffer extra (lag de ejecución humana)
+        min_ev_use = min_ev
+        if getattr(cfg, "BTC15M_MANUAL_MODE", False):
+            min_ev_use = max(min_ev, float(getattr(cfg, "BTC15M_MIN_EV_MANUAL", 0.06)))
+        if ev < min_ev_use:
             continue
+        min_prob = float(getattr(cfg, "BTC15M_MIN_PROB", 0.0) or 0.0)
+        if p_side < min_prob:
+            continue
+        # No pelear demasiado al mid (el robot empírico castiga divergencias grandes)
+        max_div = float(getattr(cfg, "BTC15M_MAX_DIVERGENCE", 0.25) or 0.25)
+        if mid_u is not None and abs(p_model - mid_u) > max_div:
+            continue
+        # Spot debe estar del lado de la señal (UP: S>=K, DOWN: S<K) si se exige
+        if getattr(cfg, "BTC15M_REQUIRE_SPOT_AGREE", False):
+            K = contract["price_to_beat"]
+            if side == "UP" and spot < K:
+                continue
+            if side == "DOWN" and spot >= K:
+                continue
         if best is None or ev > best["ev_net"]:
+            # Tier de confianza para el humano
+            tier = "C"
+            if ev >= float(getattr(cfg, "BTC15M_TIER_A_EV", 0.10)) and p_side >= float(getattr(cfg, "BTC15M_TIER_A_PROB", 0.65)):
+                tier = "A"
+            elif ev >= min_ev_use + 0.02 and p_side >= (min_prob + 0.04 if min_prob else 0.55):
+                tier = "B"
             best = {
                 "slug": contract["slug"],
                 "condition_id": contract.get("condition_id"),
                 "token_id": token,
                 "side": side,
-                "direction": side,  # alias
+                "direction": side,
                 "my_prob": round(p_side, 4),
                 "model_p_up": round(p_model, 4),
                 "blended_p_up": round(p_blended, 4) if p_blended is not None else None,
@@ -244,12 +268,20 @@ def evaluate_entry(contract, now_ts, spot, sigma_min, books, fee, cfg):
                 "remaining_s": round(remaining, 1),
                 "t_start": contract["t_start"],
                 "t_end": contract["t_end"],
-                "close_time": contract["t_end"],  # unix; cycle formatea ISO
+                "close_time": contract["t_end"],
                 "model_version": MODEL_VERSION,
                 "resolution": "chainlink_btc_usd_twap_60s",
+                "confidence_tier": tier,
+                "manual": bool(getattr(cfg, "BTC15M_MANUAL_MODE", False)),
             }
     if best is None:
         return None, "sin_edge"
+    # Ventana temporal más estricta en modo manual (tiempo para comprar a mano)
+    if getattr(cfg, "BTC15M_MANUAL_MODE", False):
+        ml = float(getattr(cfg, "BTC15M_MIN_LEFT_MANUAL_S", 300))
+        xl = float(getattr(cfg, "BTC15M_MAX_LEFT_MANUAL_S", 720))
+        if remaining < ml or remaining > xl:
+            return None, "ventana_manual"
     return best, None
 
 
@@ -423,15 +455,22 @@ def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
 
 def build_signal_message(c, cfg):
     stake = getattr(cfg, "BTC15M_STAKE_USD", 1.0)
+    tier = c.get("confidence_tier") or "?"
+    manual = c.get("manual") or getattr(cfg, "BTC15M_MANUAL_MODE", False)
+    head = "MANUAL · Polymarket BTC 15m" if manual else "POLYMARKET BTC 15m (papel)"
     lines = [
-        f"🪙 *POLYMARKET BTC 15m (papel)*",
+        f"🪙 *{head}*",
         "",
-        f"🟢 *SEÑAL: COMPRAR {c['side']}*",
+        f"{'🟢' if tier == 'A' else '🟡' if tier == 'B' else '⚪'} *COMPRAR {c['side']}* · tier *{tier}*",
         f"   Contrato: `{c['slug']}`",
-        f"   Prob modelo: {c['my_prob']*100:.0f}%  ·  Ask: {c['market_price']*100:.0f}¢",
-        f"   EV neto: {c['ev_net']*100:+.1f}¢/contrato  ·  Stake: ${stake:.2f}",
-        f"   Spot≈{c['spot']:,.0f}  ·  a superar {c['price_to_beat']:,.0f}",
-        f"   Quedan {c['remaining_s']/60:.1f} min · Chainlink TWAP 60s",
+        f"   Prob: {c['my_prob']*100:.0f}%  ·  Ask: {c['market_price']*100:.0f}¢  ·  EV {c['ev_net']*100:+.1f}¢",
+        f"   Spot≈{c['spot']:,.0f}  ·  TWAP a superar {c['price_to_beat']:,.0f}",
+        f"   Quedan {c['remaining_s']/60:.1f} min · hold hasta resolución Chainlink",
+        "",
+        "Checklist manual:",
+        "  1) Abrir el link y verificar ask ≈ el de la señal",
+        "  2) Si el ask subió >3¢ o el lado se invirtió → no entrar",
+        "  3) Comprar al ask (taker) y mantener hasta el cierre del 15m",
         "",
         f"🔗 https://polymarket.com/event/{c['slug']}",
     ]

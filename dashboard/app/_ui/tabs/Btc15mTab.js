@@ -328,6 +328,11 @@ function LiveEvalCard({ onOpenSignal }) {
         <div className={signalClass} style={{ fontSize: "clamp(28px, 5vw, 40px)", fontWeight: 700, lineHeight: 1.1 }}>
           {signalText}
         </div>
+        {(live?.confidence_tier || live?.would_trade) && live?.confidence_tier && (
+          <span style={{ fontSize: 13, fontWeight: 650, padding: "4px 10px", borderRadius: 99, border: "1px solid var(--border)" }}>
+            Tier {live.confidence_tier}
+          </span>
+        )}
         {live?.side && (
           <span
             style={{

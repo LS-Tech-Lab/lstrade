@@ -155,6 +155,10 @@ def test_evaluate_entry_picks_side():
         BTC15M_MAX_PRICE = 0.90
         BTC15M_MAX_SPREAD = 0.10
         BTC15M_MIN_EV_NET = 0.0
+        BTC15M_MANUAL_MODE = False
+        BTC15M_MIN_PROB = 0.0
+        BTC15M_MAX_DIVERGENCE = 1.0
+        BTC15M_REQUIRE_SPOT_AGREE = False
     cand, why = eng.evaluate_entry(c, T0 + 400, 87000, sig, books, FEE, Soft)
     assert cand is not None, why
     assert cand["side"] in ("UP", "DOWN")

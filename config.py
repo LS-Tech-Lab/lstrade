@@ -659,6 +659,18 @@ class Config:
     BTC15M_MAX_ELAPSED_S = _float("BTC15M_MAX_ELAPSED_S", 840)
     BTC15M_MIN_GAP_S = _float("BTC15M_MIN_GAP_S", 270)  # legado sombra; ya no limita entradas
     BTC15M_NOTIFY = _bool("BTC15M_NOTIFY", True)
+    # Señales para compra MANUAL en Polymarket (humano ~30–90s de lag).
+    # Más selectivo que el paper auto: menos señales, más calidad esperada.
+    BTC15M_MANUAL_MODE = _bool("BTC15M_MANUAL_MODE", True)
+    BTC15M_MIN_PROB = _float("BTC15M_MIN_PROB", 0.58)       # no señal si p_lado < 58%
+    BTC15M_MIN_EV_MANUAL = _float("BTC15M_MIN_EV_MANUAL", 0.06)  # buffer vs lag/slippage
+    BTC15M_MIN_LEFT_MANUAL_S = _float("BTC15M_MIN_LEFT_MANUAL_S", 300)  # ≥5 min para ejecutar
+    BTC15M_MAX_LEFT_MANUAL_S = _float("BTC15M_MAX_LEFT_MANUAL_S", 720)
+    BTC15M_CONFIRM_S = _float("BTC15M_CONFIRM_S", 45)       # edge estable ≥45s
+    BTC15M_MAX_DIVERGENCE = _float("BTC15M_MAX_DIVERGENCE", 0.18)  # |p_model−mid| máx
+    BTC15M_REQUIRE_SPOT_AGREE = _bool("BTC15M_REQUIRE_SPOT_AGREE", True)  # spot del lado
+    BTC15M_TIER_A_EV = _float("BTC15M_TIER_A_EV", 0.10)
+    BTC15M_TIER_A_PROB = _float("BTC15M_TIER_A_PROB", 0.65)
 
     # AUDITORÍA (09/09/2026, pedido del usuario -- backtest de calibración
     # sobre 51 señales de MLB ya resueltas): el modelo de estimate_win_probability()
