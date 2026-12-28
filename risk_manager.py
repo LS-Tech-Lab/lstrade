@@ -295,6 +295,52 @@ class RiskManager:
             log.warning(f"No se pudo contar las aperturas de hoy: {e}")
             return None
 
+
+    def _daily_loss_pct(self, equity):
+        """Pérdida desde el equity de apertura UTC de hoy (módulo crypto). None si no medible."""
+        try:
+            from datetime import datetime, timezone
+            midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+            start = None
+            if hasattr(self.db, "equity_at_or_after"):
+                start = self.db.equity_at_or_after("crypto", midnight)
+            if start is None and hasattr(self.db, "first_equity_since"):
+                start = self.db.first_equity_since("crypto", midnight)
+            # Fallback: peak del día vía peak_equity_window(1) como proxy débil
+            if start is None:
+                return None
+            if start <= 0 or equity is None:
+                return None
+            return max(0.0, (start - equity) / start * 100.0)
+        except Exception:
+            return None
+
+    def _ticker_age_s(self, ticker):
+        """Edad del ticker en segundos si trae timestamp; None si no hay dato."""
+        if not ticker or not isinstance(ticker, dict):
+            return None
+        for key in ("timestamp", "ts", "datetime", "time"):
+            if key not in ticker or ticker[key] is None:
+                continue
+            val = ticker[key]
+            try:
+                if isinstance(val, (int, float)):
+                    # ms vs s
+                    ts = float(val)
+                    if ts > 1e12:
+                        ts /= 1000.0
+                    return max(0.0, time.time() - ts)
+                # ISO string
+                from datetime import datetime, timezone
+                s = str(val).replace("Z", "+00:00")
+                dt = datetime.fromisoformat(s)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return max(0.0, time.time() - dt.timestamp())
+            except Exception:
+                continue
+        return None
+
     def check(self, symbol, signal, equity, ticker=None):
         atr_val = signal["atr"]
         price = signal["price"]
@@ -480,6 +526,42 @@ class RiskManager:
                     "ok": entries_today < max_entries_day,
                     "fail_reason": f"Ya se abrieron {entries_today} operaciones hoy (tope {max_entries_day} por día) — se espera a mañana",
                 })
+
+
+        # Guardián (28/12/2026): frescura del precio — no operar con ticker viejo.
+        max_age = float(getattr(self.config, "CRYPTO_PRICE_MAX_AGE_S", 90) or 0)
+        if max_age > 0 and ticker is not None:
+            age = self._ticker_age_s(ticker)
+            if age is not None:
+                checks.append({
+                    "label": f"Precio fresco: {age:.0f}s < {max_age:.0f}s",
+                    "ok": age <= max_age,
+                    "fail_reason": f"El precio del ticker tiene {age:.0f}s (máx {max_age:.0f}s) — se espera dato más reciente",
+                })
+            else:
+                # Sin timestamp no bloqueamos (exchanges varían); informativo.
+                checks.append({
+                    "label": "Precio fresco: sin timestamp en ticker (no verificado)",
+                    "ok": True,
+                })
+
+        # Guardián: pérdida del día — si ya se perdió X% hoy, no abrir más.
+        max_daily = float(getattr(self.config, "CRYPTO_MAX_DAILY_LOSS_PCT", 0) or 0)
+        if max_daily > 0 and equity is not None:
+            daily_loss = self._daily_loss_pct(equity)
+            if daily_loss is not None:
+                checks.append({
+                    "label": f"Pérdida del día: {daily_loss:.1f}% < {max_daily:.1f}%",
+                    "ok": daily_loss < max_daily,
+                    "fail_reason": f"Pérdida del día {daily_loss:.1f}% alcanzó el tope {max_daily:.1f}% — no se abren más hasta mañana",
+                })
+
+        # Stop siempre definido (Guardián: stop obligatorio)
+        checks.append({
+            "label": "Stop distance > 0 (stop obligatorio)",
+            "ok": stop_distance is not None and stop_distance > 0,
+            "fail_reason": "No se pudo calcular distancia de stop — orden bloqueada",
+        })
 
         overall_pass = all(c["ok"] for c in checks)
         return {

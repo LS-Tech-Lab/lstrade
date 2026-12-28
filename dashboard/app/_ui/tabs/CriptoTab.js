@@ -474,6 +474,16 @@ export default function CriptoTab({ data, onReload }) {
         <p className="card-subtitle">La confianza (1–5) que el motor asignó a cada trade, agrupada para ver si un valor más alto predice mejor resultado. No es una probabilidad calculada.</p>
         <DimensionTable byDimension={data.crypto_stats_by_confidence} dimensionLabel="Confianza"
           emptyMessage="Todavía no hay trades cerrados con confianza registrada — la columna es nueva, se llena con los próximos cierres." />
+        <p className="card-subtitle" style={{ marginTop: 16 }}>Por tipo de setup (RUPTURA, PULLBACK, …)</p>
+        <DimensionTable byDimension={data.crypto_stats_by_setup} dimensionLabel="Setup"
+          emptyMessage="Sin trades con setup_type todavía." />
+        {data.crypto_edge_audit && data.crypto_edge_audit.n > 0 && (
+          <p className="card-subtitle" style={{ marginTop: 12 }}>
+            Auditoría score→resultado: n={data.crypto_edge_audit.n}
+            {data.crypto_edge_audit.avg_r != null && ` · avg R ${data.crypto_edge_audit.avg_r >= 0 ? "+" : ""}${data.crypto_edge_audit.avg_r.toFixed(2)}`}
+            {data.crypto_edge_audit.sign_hit_rate != null && ` · acierto de signo ${data.crypto_edge_audit.sign_hit_rate.toFixed(0)}%`}
+          </p>
+        )}
       </div>
       <Glossary />
     </>

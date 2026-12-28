@@ -500,7 +500,14 @@ def run_cycle():
         # (0.03) sin ningún knob para subirlo -- ver config.CRYPTO_MIN_SCORE.
         # Acciones: sin filtro de sesgo BTC salvo que STOCK_USE_BTC_BIAS=true.
         _bias = btc_bias if (not config.is_stock(symbol) or config.STOCK_USE_BTC_BIAS) else None
-        signal = generate_signal(candles, higher_tf_candles=higher_tf_candles, btc_bias=_bias, min_score=config.CRYPTO_MIN_SCORE)
+        signal = generate_signal(
+            candles,
+            higher_tf_candles=higher_tf_candles,
+            btc_bias=_bias,
+            min_score=config.CRYPTO_MIN_SCORE,
+            round_trip_cost=getattr(config, "CRYPTO_ROUND_TRIP_COST", 0.002),
+            mad_limit=getattr(config, "CRYPTO_MAD_LIMIT", 3.5),
+        )
         # NUEVO (activación OKX live, 20/09/2026): generate_signal() no
         # distingue LONG/SHORT según lo que la cuenta puede operar --
         # una cuenta OKX spot-only no puede vender un activo que no

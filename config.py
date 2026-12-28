@@ -239,6 +239,13 @@ class Config:
     # operaciones que sumaron +3.2R.)
     CRYPTO_MAX_NEW_ENTRIES_PER_DAY = _int("CRYPTO_MAX_NEW_ENTRIES_PER_DAY", 2)
 
+    # Auditoría cripto 28/12/2026 — calidad de dato y coste (marco Datos/Explorador).
+    CRYPTO_ROUND_TRIP_COST = _float("CRYPTO_ROUND_TRIP_COST", 0.002)  # ~0,1% por lado
+    CRYPTO_MAD_LIMIT = _float("CRYPTO_MAD_LIMIT", 3.5)               # rareza MAD del último retorno
+    CRYPTO_PRICE_MAX_AGE_S = _float("CRYPTO_PRICE_MAX_AGE_S", 90)    # frescura ticker (Guardián)
+    CRYPTO_MAX_DAILY_LOSS_PCT = _float("CRYPTO_MAX_DAILY_LOSS_PCT", 3.0)  # pérdida del día → no abrir
+
+
     LIVE_TRADING = _bool("LIVE_TRADING", False)
     AUTO_EXECUTE = _bool("AUTO_EXECUTE", False)
     ORDER_TYPE = os.getenv("ORDER_TYPE", "market")

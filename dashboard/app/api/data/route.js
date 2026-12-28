@@ -95,11 +95,26 @@ function computeStats(rows) {
   const trailingPartial = valid.filter((r) => r.outcome === "stop" && r.r_multiple > 0.01);
   const sumR = (rows2) => rows2.reduce((s, r) => s + r.r_multiple, 0);
 
+  const avgWin = wins.length ? grossWin / wins.length : null;
+  const avgLoss = losses.length ? -(grossLoss / losses.length) : null;
+  // Drawdown de equity en R (serie acumulada de r_multiple)
+  let peak = 0, maxDd = 0, cum = 0;
+  for (const r of valid) {
+    cum += r.r_multiple;
+    if (cum > peak) peak = cum;
+    const dd = peak - cum;
+    if (dd > maxDd) maxDd = dd;
+  }
   return {
     n: valid.length,
     win_rate: (wins.length / valid.length) * 100,
     expectancy_r: valid.reduce((s, r) => s + r.r_multiple, 0) / valid.length,
     profit_factor: grossLoss > 0 ? grossWin / grossLoss : null,
+    avg_win_r: avgWin,
+    avg_loss_r: avgLoss,
+    payoff_ratio: avgLoss && avgLoss !== 0 && avgWin != null ? Math.abs(avgWin / avgLoss) : null,
+    max_dd_r: maxDd,
+    total_r: cum,
     breakdown: {
       target: { n: targetHits.length, sum_r: sumR(targetHits) },
       full_stop: { n: fullStops.length, sum_r: sumR(fullStops) },
@@ -108,6 +123,40 @@ function computeStats(rows) {
     },
   };
 }
+
+/** Desglose por tipo de setup (RUPTURA, PULLBACK, …). */
+function computeCryptoBySetup(rows) {
+  const valid = (rows || []).filter((r) => r.r_multiple !== null && r.r_multiple !== undefined);
+  const groups = {};
+  for (const r of valid) {
+    const k = r.setup_type || r.type || "DESCONOCIDO";
+    (groups[k] ||= []).push(r);
+  }
+  const out = {};
+  for (const [k, list] of Object.entries(groups)) {
+    out[k] = computeStats(list);
+  }
+  return out;
+}
+
+/** Si hay score al entrar, “edge prometido” vs R realizado (auditoría). */
+function computeCryptoEdgeGap(rows) {
+  const valid = (rows || []).filter(
+    (r) => r.r_multiple != null && r.score != null && !Number.isNaN(Number(r.score))
+  );
+  if (valid.length < 3) return { n: 0, avg_score: null, avg_r: null, gap: null };
+  const avgScore = valid.reduce((s, r) => s + Number(r.score), 0) / valid.length;
+  const avgR = valid.reduce((s, r) => s + r.r_multiple, 0) / valid.length;
+  // score no está en unidades R; reportamos correlación signo simple
+  const sameSign = valid.filter((r) => (Number(r.score) > 0 ? r.r_multiple > 0 : r.r_multiple < 0)).length;
+  return {
+    n: valid.length,
+    avg_score: avgScore,
+    avg_r: avgR,
+    sign_hit_rate: (sameSign / valid.length) * 100,
+  };
+}
+
 
 // Categorías por keywords — leídas de polymarket_categories.json (fuente
 // única compartida con polymarket_categories.py). Antes esto era un
@@ -1040,6 +1089,8 @@ async function buildPayload() {
       mlb_by_window: mlbResolvedRes.error ? [] : computeByWindow(mlbResolved, "ts_resolved", (r) => ({ stats: computeMlbStats(r), calibration: computeMlbCalibration(r) })),
       weather_by_window: weatherResolvedRes.error ? [] : computeByWindow(weatherResolved, "ts_resolved", (r) => ({ stats: computeWeatherStats(r), calibration: computeWeatherCalibration(r) })),
       crypto_stats_by_confidence: closedTradesRes.error ? {} : computeStatsByConfidence(closedTradesRes.data || []),
+      crypto_stats_by_setup: closedTradesRes.error ? {} : computeCryptoBySetup(closedTradesRes.data || []),
+      crypto_edge_audit: closedTradesRes.error ? { n: 0 } : computeCryptoEdgeGap(closedTradesRes.data || []),
       polymarket_stats_by_confidence: polymarketResolvedRes.error ? {} : computePolymarketStatsByConfidence(resolvedSignalsCore),
     };
   }
