@@ -945,6 +945,16 @@ class SupabaseDatabase:
             msg = str(e).lower()
             if "duplicate" in msg or "unique" in msg:
                 return None
+            if "confidence_tier" in row and ("confidence_tier" in msg or "pgrst204" in msg or "column" in msg):
+                log.warning("insert_btc15m_signal: columna confidence_tier ausente, reintentando sin ella")
+                fallback = {k: v for k, v in row.items() if k != "confidence_tier"}
+                try:
+                    res = _with_retry(lambda: self.client.table("btc15m_signals").insert(fallback).execute())
+                    return (res.data or [True])[0]
+                except Exception as e2:
+                    if "duplicate" in str(e2).lower() or "unique" in str(e2).lower():
+                        return None
+                    raise
             raise
 
     def get_open_btc15m_signals(self):

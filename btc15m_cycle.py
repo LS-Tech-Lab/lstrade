@@ -115,6 +115,7 @@ def run_btc15m_cycle(config, db, client, spot, notifier=None, now=None):
 
     closes = spot.get_closes_1m("BTC")
     if not closes or t - closes[-1][0] > SPOT_MAX_AGE_S:
+        _bump_skip(db, "spot_stale")
         return {"status": "error", "detail": "spot BTC viejo o sin datos"}
     series = [c for _, c in closes]
     sigma = realized_sigma_per_min(series)

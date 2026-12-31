@@ -676,6 +676,7 @@ create table if not exists public.btc15m_signals (
   t_end bigint,
   close_time timestamptz,
   model_version text,
+  confidence_tier text,
   ts_signaled timestamptz not null default now(),
   outcome text,
   ts_resolved timestamptz,

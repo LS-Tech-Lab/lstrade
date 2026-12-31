@@ -59,7 +59,8 @@ jobs:
               c=price*(1+gauss(drift,0.004))
               h=max(o,c)*(1+abs(gauss(0,0.0008)))
               l=min(o,c)*(1-abs(gauss(0,0.0008)))
-              candles.append({'ts':i,'o':o,'h':h,'l':l,'c':c,'v':100}); price=c
+              v=210 if i == n - 1 else 100
+              candles.append({'ts':i,'o':o,'h':h,'l':l,'c':c,'v':v}); price=c
 
           sig = generate_signal(candles)
           assert sig is not None, 'el motor de señales no detectó nada con una tendencia sintética clara'

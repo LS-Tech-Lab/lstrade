@@ -115,7 +115,9 @@ class SpotFeed:
     """
     COINBASE = "https://api.exchange.coinbase.com"
     KRAKEN = "https://api.kraken.com"
+    OKX = "https://www.okx.com"
     PAIRS = {"BTC": ("BTC-USD", "XBTUSD"), "ETH": ("ETH-USD", "ETHUSD")}
+    OKX_PAIRS = {"BTC": "BTC-USDT", "ETH": "ETH-USDT"}
 
     def __init__(self, session=None, cache_seconds=20):
         self.session = session or requests.Session()
@@ -131,7 +133,8 @@ class SpotFeed:
         cb_pair, kr_pair = self.PAIRS.get(asset, (None, None))
         if cb_pair is None:
             return None
-        candles = self._coinbase(cb_pair) or self._kraken(kr_pair)
+        okx_pair = self.OKX_PAIRS.get(asset)
+        candles = self._coinbase(cb_pair) or self._kraken(kr_pair) or (self._okx(okx_pair) if okx_pair else None)
         if candles:
             candles = candles[-n:]
             self._cache[asset] = (time.time(), candles)
@@ -161,4 +164,16 @@ class SpotFeed:
             return out or None
         except Exception as e:
             log.warning(f"Kraken OHLC {pair} falló: {e}")
+            return None
+
+    def _okx(self, pair):
+        try:
+            resp = self.session.get(f"{self.OKX}/api/v5/market/candles",
+                                    params={"instId": pair, "bar": "1m", "limit": 300}, timeout=8)
+            resp.raise_for_status()
+            rows = resp.json().get("data") or []  # [ts_ms, o, h, l, c, ...]
+            out = sorted(((int(r[0]) // 1000, float(r[4])) for r in rows if len(r) > 4 and r[4]), key=lambda x: x[0])
+            return out or None
+        except Exception as e:
+            log.warning(f"OKX candles {pair} falló: {e}")
             return None
