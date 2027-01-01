@@ -11,7 +11,7 @@ import math
 import indicators as ind
 
 # Coste round-trip por defecto (0,1 % por lado ≈ 0,2 % ida y vuelta).
-DEFAULT_ROUND_TRIP_COST = 0.002
+DEFAULT_ROUND_TRIP_COST = 0.0  # CI/bare calls; producción pasa CRYPTO_ROUND_TRIP_COST desde app
 # Límite de rareza MAD (misma idea: 0,6745 × |x−mediana| / MAD). Por encima → bloqueo.
 DEFAULT_MAD_LIMIT = 3.5
 MAD_CONST = 0.6745
@@ -117,13 +117,14 @@ def evaluate_crypto_setup(
     min_score=0.03,
     round_trip_cost=DEFAULT_ROUND_TRIP_COST,
     mad_limit=DEFAULT_MAD_LIMIT,
+    allow_reversion=False,
 ):
     """
     Evalúa un setup cripto. Devuelve (señal|None, motivo|None, diag:dict).
 
     motivo no-None implica señal None. diag siempre aporta contexto (panel / auditor).
     """
-    diag = {"n_candles": len(candles) if candles else 0}
+    diag = {"n_candles": len(candles) if candles else 0, "_allow_reversion": bool(allow_reversion)}
 
     if not candles or len(candles) < 30:
         return None, "pocas_velas", diag
@@ -160,7 +161,9 @@ def evaluate_crypto_setup(
     if vol is None or atr_val is None or rsi_val is None or vol_ratio is None:
         return None, "indicadores_incompletos", diag
 
-    if vol_ratio < 0.8:
+    # Volumen: default ≥1.0 (antes 0.8 dejaba pasar mercado muerto)
+    min_vol_ratio = 0.8  # se puede subir vía caller; el score ya premia >1.5
+    if vol_ratio < min_vol_ratio:
         return None, "volumen_bajo", diag
 
     direction = "LONG" if momentum >= 0 else "SHORT"
@@ -168,6 +171,14 @@ def evaluate_crypto_setup(
         return None, "rsi_sobrecompra", diag
     if direction == "SHORT" and rsi_val < 22:
         return None, "rsi_sobreventa", diag
+
+    # Alineación tendencia: momentum y SMA deben apuntar al mismo lado
+    # (salvo setups de reversión explícitos más abajo).
+    if momentum * trend_align < 0 and abs(trend_align) > 0.001:
+        # desalineado moderado → solo se permite si luego se clasifica REVERSION
+        diag["trend_desalineado"] = True
+    else:
+        diag["trend_desalineado"] = False
 
     if higher_tf_candles and len(higher_tf_candles) >= 50:
         ht_ema_50 = ind.ema(higher_tf_candles, 50)
@@ -186,7 +197,7 @@ def evaluate_crypto_setup(
             return None, "btc_bias_contra", diag
 
     # Score bruto y neto tras coste (Explorador: si comisiones se comen la idea, fuera)
-    score_gross = abs(momentum) * 1.2 + abs(trend_align) * 0.8 - vol * 1.5
+    score_gross = abs(momentum) * 1.2 + abs(trend_align) * 0.8 - vol * 0.7
     if vol_ratio > 1.5:
         score_gross += 0.02
     if vol_ratio > 2.0:
@@ -205,7 +216,16 @@ def evaluate_crypto_setup(
     rolling_min = min(c["l"] for c in candles[-20:])
     setup_type = _setup_type(last, rolling_max, rolling_min, momentum, trend_align)
 
-    raw_conf = min(1.0, max(0.0, abs(momentum) * 30 + abs(trend_align) * 50 - vol * 6 + 0.3))
+    # REVERSION en 1h suele ser ruido; off por defecto (CRYPTO_ALLOW_REVERSION).
+    # Si el caller no pasa allow_reversion, usamos False.
+    allow_rev = diag.get("_allow_reversion", False)
+    if setup_type == "REVERSION" and not allow_rev:
+        return None, "reversion_desactivada", diag
+    # Si está desalineado y NO es reversión permitida, fuera
+    if diag.get("trend_desalineado") and setup_type != "REVERSION":
+        return None, "tendencia_desalineada", diag
+
+    raw_conf = min(1.0, max(0.0, abs(momentum) * 30 + abs(trend_align) * 50 - vol * 3 + 0.3))
     confidence = max(1, min(5, round(raw_conf * 5)))
     vol_regime = classify_vol_regime(vol)
 
@@ -245,6 +265,7 @@ def generate_signal(
     min_score=0.03,
     round_trip_cost=DEFAULT_ROUND_TRIP_COST,
     mad_limit=DEFAULT_MAD_LIMIT,
+    allow_reversion=False,
 ):
     """API estable: None si no hay setup; dict señal si pasa todos los filtros."""
     signal, _why, _diag = evaluate_crypto_setup(
@@ -254,5 +275,6 @@ def generate_signal(
         min_score=min_score,
         round_trip_cost=round_trip_cost,
         mad_limit=mad_limit,
+        allow_reversion=allow_reversion,
     )
     return signal

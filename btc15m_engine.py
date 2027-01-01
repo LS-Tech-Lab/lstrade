@@ -12,7 +12,7 @@ import math
 
 WINDOW_SEC = 900
 SQRT2 = math.sqrt(2.0)
-MODEL_VERSION = "btc15m-manual-v3"
+MODEL_VERSION = "btc15m-manual-v4"
 
 VOL_FLOOR_BP_MIN = 2.0
 VOL_FLOOR_PER_MIN = VOL_FLOOR_BP_MIN / 1e4
@@ -223,7 +223,7 @@ def evaluate_entry(contract, now_ts, spot, sigma_min, books, fee, cfg):
         # Umbral EV: manual usa buffer extra (lag de ejecución humana)
         min_ev_use = min_ev
         if getattr(cfg, "BTC15M_MANUAL_MODE", False):
-            min_ev_use = max(min_ev, float(getattr(cfg, "BTC15M_MIN_EV_MANUAL", 0.06)))
+            min_ev_use = max(min_ev, float(getattr(cfg, "BTC15M_MIN_EV_MANUAL", 0.035)))
         if ev < min_ev_use:
             continue
         min_prob = float(getattr(cfg, "BTC15M_MIN_PROB", 0.0) or 0.0)
@@ -278,7 +278,7 @@ def evaluate_entry(contract, now_ts, spot, sigma_min, books, fee, cfg):
         return None, "sin_edge"
     # Ventana temporal más estricta en modo manual (tiempo para comprar a mano)
     if getattr(cfg, "BTC15M_MANUAL_MODE", False):
-        ml = float(getattr(cfg, "BTC15M_MIN_LEFT_MANUAL_S", 300))
+        ml = float(getattr(cfg, "BTC15M_MIN_LEFT_MANUAL_S", 210))
         xl = float(getattr(cfg, "BTC15M_MAX_LEFT_MANUAL_S", 720))
         if remaining < ml or remaining > xl:
             return None, "ventana_manual"

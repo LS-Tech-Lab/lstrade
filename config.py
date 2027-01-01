@@ -184,7 +184,10 @@ class Config:
     # default a 0.05 para filtrar los setups al límite que hoy pasan
     # raspando (con 34.4% de win rate real reportado y RR=1.8, cualquier
     # setup marginal pesa proporcionalmente más).
-    CRYPTO_MIN_SCORE = _float("CRYPTO_MIN_SCORE", 0.05)
+    CRYPTO_MIN_SCORE = _float("CRYPTO_MIN_SCORE", 0.035)
+    # REVERSION suele ser ruido en 1h; off por defecto mejora acierto
+    CRYPTO_ALLOW_REVERSION = _bool("CRYPTO_ALLOW_REVERSION", False)
+    CRYPTO_MIN_VOLUME_RATIO = _float("CRYPTO_MIN_VOLUME_RATIO", 1.0)
 
     # NUEVO (08/09/2026): antes hardcodeado en position_manager.py -- el
     # trailing movía el stop a breakeven recién a 1.0 ATR de ganancia y
@@ -652,7 +655,7 @@ class Config:
     BTC15M_STARTING_EQUITY = _float("BTC15M_STARTING_EQUITY", 10.0)  # equity inicial del módulo
     BTC15M_STAKE_USD = _float("BTC15M_STAKE_USD", 1.0)              # piso de stake por señal ($1)
     BTC15M_MAX_OPEN = _int("BTC15M_MAX_OPEN", 3)
-    BTC15M_MIN_EV_NET = _float("BTC15M_MIN_EV_NET", 0.04)
+    BTC15M_MIN_EV_NET = _float("BTC15M_MIN_EV_NET", 0.03)
     BTC15M_MIN_PRICE = _float("BTC15M_MIN_PRICE", 0.15)
     BTC15M_MAX_PRICE = _float("BTC15M_MAX_PRICE", 0.85)
     BTC15M_MAX_SPREAD = _float("BTC15M_MAX_SPREAD", 0.05)
@@ -669,11 +672,11 @@ class Config:
     # Señales para compra MANUAL en Polymarket (humano ~30–90s de lag).
     # Más selectivo que el paper auto: menos señales, más calidad esperada.
     BTC15M_MANUAL_MODE = _bool("BTC15M_MANUAL_MODE", True)
-    BTC15M_MIN_PROB = _float("BTC15M_MIN_PROB", 0.45)       # permite underdogs con EV neto positivo
-    BTC15M_MIN_EV_MANUAL = _float("BTC15M_MIN_EV_MANUAL", 0.06)  # buffer vs lag/slippage
-    BTC15M_MIN_LEFT_MANUAL_S = _float("BTC15M_MIN_LEFT_MANUAL_S", 300)  # ≥5 min para ejecutar
-    BTC15M_MAX_LEFT_MANUAL_S = _float("BTC15M_MAX_LEFT_MANUAL_S", 720)
-    BTC15M_CONFIRM_S = _float("BTC15M_CONFIRM_S", 45)       # edge estable ≥45s
+    BTC15M_MIN_PROB = _float("BTC15M_MIN_PROB", 0.48)       # un poco más de lado, menos coin-flip
+    BTC15M_MIN_EV_MANUAL = _float("BTC15M_MIN_EV_MANUAL", 0.035)  # 0.06 era demasiado estricto en mercados eficientes
+    BTC15M_MIN_LEFT_MANUAL_S = _float("BTC15M_MIN_LEFT_MANUAL_S", 210)  # ≥3.5 min para ejecutar a mano
+    BTC15M_MAX_LEFT_MANUAL_S = _float("BTC15M_MAX_LEFT_MANUAL_S", 780)
+    BTC15M_CONFIRM_S = _float("BTC15M_CONFIRM_S", 25)       # 45s bloqueaba casi todo el edge efímero
     BTC15M_MAX_DIVERGENCE = _float("BTC15M_MAX_DIVERGENCE", 0.22)  # |p_model−mid| máx
     BTC15M_REQUIRE_SPOT_AGREE = _bool("BTC15M_REQUIRE_SPOT_AGREE", True)  # spot del lado
     BTC15M_TIER_A_EV = _float("BTC15M_TIER_A_EV", 0.10)
