@@ -240,7 +240,7 @@ class Config:
     # con muestra chica: se activa como medida de contención y se revalida tras 50 operaciones nuevas.
     # (Se probó también una pausa tras 2 pérdidas seguidas y NO se implementó: habría bloqueado 28
     # operaciones que sumaron +3.2R.)
-    CRYPTO_MAX_NEW_ENTRIES_PER_DAY = _int("CRYPTO_MAX_NEW_ENTRIES_PER_DAY", 2)
+    CRYPTO_MAX_NEW_ENTRIES_PER_DAY = _int("CRYPTO_MAX_NEW_ENTRIES_PER_DAY", 10)
 
     # Auditoría cripto 28/12/2026 — calidad de dato y coste (marco Datos/Explorador).
     CRYPTO_ROUND_TRIP_COST = _float("CRYPTO_ROUND_TRIP_COST", 0.002)  # ~0,1% por lado
