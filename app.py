@@ -545,6 +545,7 @@ def run_cycle():
             round_trip_cost=getattr(config, "CRYPTO_ROUND_TRIP_COST", 0.002),
             mad_limit=getattr(config, "CRYPTO_MAD_LIMIT", 3.5),
             allow_reversion=getattr(config, "CRYPTO_ALLOW_REVERSION", False),
+            min_volume_ratio=getattr(config, "CRYPTO_MIN_VOLUME_RATIO", 1.0),
         )
         # NUEVO (activación OKX live, 20/09/2026): generate_signal() no
         # distingue LONG/SHORT según lo que la cuenta puede operar --

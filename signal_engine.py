@@ -118,6 +118,7 @@ def evaluate_crypto_setup(
     round_trip_cost=DEFAULT_ROUND_TRIP_COST,
     mad_limit=DEFAULT_MAD_LIMIT,
     allow_reversion=False,
+    min_volume_ratio=1.0,
 ):
     """
     Evalúa un setup cripto. Devuelve (señal|None, motivo|None, diag:dict).
@@ -161,8 +162,8 @@ def evaluate_crypto_setup(
     if vol is None or atr_val is None or rsi_val is None or vol_ratio is None:
         return None, "indicadores_incompletos", diag
 
-    # Volumen: default ≥1.0 (antes 0.8 dejaba pasar mercado muerto)
-    min_vol_ratio = 0.8  # se puede subir vía caller; el score ya premia >1.5
+    # Volumen (Datos/Explorador): sin fuerza no hay entrada
+    min_vol_ratio = float(min_volume_ratio if min_volume_ratio is not None else 1.0)
     if vol_ratio < min_vol_ratio:
         return None, "volumen_bajo", diag
 
@@ -266,6 +267,7 @@ def generate_signal(
     round_trip_cost=DEFAULT_ROUND_TRIP_COST,
     mad_limit=DEFAULT_MAD_LIMIT,
     allow_reversion=False,
+    min_volume_ratio=1.0,
 ):
     """API estable: None si no hay setup; dict señal si pasa todos los filtros."""
     signal, _why, _diag = evaluate_crypto_setup(

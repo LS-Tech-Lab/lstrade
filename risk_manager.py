@@ -379,13 +379,26 @@ class RiskManager:
         # reductores independientes del mismo tamaño base).
         vol_regime, regime_size_mult = volatility_regime(self.config, vol_pct)
 
+        # Mesa Volatilidad (01/2027): tamaño ∝ target_vol / vol_actual (tope 100%).
+        # Complementa el régimen discreto low/normal/high/extreme.
+        target_vol_mult = 1.0
+        if getattr(self.config, "CRYPTO_USE_TARGET_VOL_SIZING", False):
+            target = float(getattr(self.config, "CRYPTO_TARGET_VOL_PCT", 1.0) or 1.0)
+            if vol_pct and vol_pct > 0 and target > 0:
+                target_vol_mult = min(1.0, max(0.25, target / vol_pct))
+
         # NUEVO (27/09/2026, pedido del usuario): cripto tampoco tenía piso
         # ejecutable ni techo absoluto -- ver calculate_stake() arriba en
         # este archivo (mismo helper que ahora usan MLB/clima/Polymarket,
         # un solo lugar de la verdad para los 4 módulos). El drawdown
         # throttle y el régimen de volatilidad ya vienen aplicados en el
         # risk_pct efectivo que se le pasa acá.
-        effective_risk_pct = self.config.RISK_PCT_PER_TRADE * drawdown_risk_mult * regime_size_mult
+        effective_risk_pct = (
+            self.config.RISK_PCT_PER_TRADE
+            * drawdown_risk_mult
+            * regime_size_mult
+            * target_vol_mult
+        )
         # CAMBIO (03/10/2026, pedido del usuario): para cripto el piso NO va
         # sobre el riesgo sino sobre el notional -- ver CRYPTO_MIN_NOTIONAL_USD
         # en config.py. min_stake_usd=0 deja el riesgo en el % nominal (con
@@ -563,6 +576,34 @@ class RiskManager:
             "fail_reason": "No se pudo calcular distancia de stop — orden bloqueada",
         })
 
+
+        # Guardián: riesgo abierto total (además de MAX_EXPOSURE_PCT genérico)
+        max_open_risk = float(getattr(self.config, "CRYPTO_MAX_OPEN_RISK_PCT", 0) or 0)
+        if max_open_risk > 0:
+            # exposure_pct ya es suma de risk_amount / equity
+            projected = exposure_pct + (risk_amount / equity * 100 if equity and equity > 0 else 0)
+            checks.append({
+                "label": f"Riesgo abierto proyectado: {projected:.1f}% < {max_open_risk:.1f}%",
+                "ok": projected < max_open_risk,
+                "fail_reason": f"Riesgo abierto {projected:.1f}% superaría el tope Guardián {max_open_risk:.1f}%",
+            })
+
+        # Datos: ticker vs precio de la señal (última vela) — max 0,5%
+        max_tick_div = float(getattr(self.config, "CRYPTO_TICK_VS_CANDLE_MAX_PCT", 0) or 0)
+        if max_tick_div > 0 and ticker and isinstance(ticker, dict) and price:
+            last = ticker.get("last") or ticker.get("close") or ticker.get("bid")
+            try:
+                last = float(last) if last is not None else None
+            except (TypeError, ValueError):
+                last = None
+            if last and last > 0:
+                div_pct = abs(last - price) / price * 100.0
+                checks.append({
+                    "label": f"Ticker vs vela: {div_pct:.2f}% ≤ {max_tick_div:.2f}%",
+                    "ok": div_pct <= max_tick_div,
+                    "fail_reason": f"Ticker ({last}) y precio señal ({price}) difieren {div_pct:.2f}% > {max_tick_div}% — dato no confiable",
+                })
+
         overall_pass = all(c["ok"] for c in checks)
         return {
             "pass": overall_pass,
@@ -577,5 +618,6 @@ class RiskManager:
             "volatility_pct": vol_pct,
             "volatility_regime": vol_regime,
             "regime_size_mult": regime_size_mult,
+            "target_vol_mult": target_vol_mult,
             "var": var_result,
         }

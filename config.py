@@ -85,7 +85,7 @@ class Config:
     TIMEFRAME = os.getenv("TIMEFRAME", "1h")
     CANDLE_LIMIT = _int("CANDLE_LIMIT", 100)
 
-    RISK_PCT_PER_TRADE = _float("RISK_PCT_PER_TRADE", 1.0)
+    RISK_PCT_PER_TRADE = _float("RISK_PCT_PER_TRADE", 0.5)  # Guardián: riesgo máx ~0,5% por orden
     MAX_EXPOSURE_PCT = _float("MAX_EXPOSURE_PCT", 20.0)
     MAX_DRAWDOWN_PCT = _float("MAX_DRAWDOWN_PCT", 8.0)
     # NUEVO (15/09/2026, pedido del usuario): antes MAX_DRAWDOWN_PCT
@@ -245,8 +245,20 @@ class Config:
     # Auditoría cripto 28/12/2026 — calidad de dato y coste (marco Datos/Explorador).
     CRYPTO_ROUND_TRIP_COST = _float("CRYPTO_ROUND_TRIP_COST", 0.002)  # ~0,1% por lado
     CRYPTO_MAD_LIMIT = _float("CRYPTO_MAD_LIMIT", 3.5)               # rareza MAD del último retorno
-    CRYPTO_PRICE_MAX_AGE_S = _float("CRYPTO_PRICE_MAX_AGE_S", 90)    # frescura ticker (Guardián)
-    CRYPTO_MAX_DAILY_LOSS_PCT = _float("CRYPTO_MAX_DAILY_LOSS_PCT", 3.0)  # pérdida del día → no abrir
+    CRYPTO_PRICE_MAX_AGE_S = _float("CRYPTO_PRICE_MAX_AGE_S", 60)    # Guardián: precio <60s
+    CRYPTO_MAX_DAILY_LOSS_PCT = _float("CRYPTO_MAX_DAILY_LOSS_PCT", 2.0)  # Guardián: pérdida del día <2%
+
+    # --- Mesa de trading (Datos / Volatilidad / Guardián / Ejecución) 01/2027 ---
+    # Datos: ticker vs último close de vela; si difieren más de esto, no operar
+    CRYPTO_TICK_VS_CANDLE_MAX_PCT = _float("CRYPTO_TICK_VS_CANDLE_MAX_PCT", 0.5)
+    # Guardián: riesgo abierto total (suma risk_amount de open_trades) vs equity
+    CRYPTO_MAX_OPEN_RISK_PCT = _float("CRYPTO_MAX_OPEN_RISK_PCT", 3.0)
+    # Volatilidad: tamaño ∝ target / vol actual (topea en 100%)
+    CRYPTO_TARGET_VOL_PCT = _float("CRYPTO_TARGET_VOL_PCT", 1.0)
+    CRYPTO_USE_TARGET_VOL_SIZING = _bool("CRYPTO_USE_TARGET_VOL_SIZING", True)
+    # Ejecución: no ocupar más del X% del volumen de la última vela (si se conoce)
+    CRYPTO_MAX_ORDER_BAR_VOL_FRAC = _float("CRYPTO_MAX_ORDER_BAR_VOL_FRAC", 0.01)
+
 
 
     LIVE_TRADING = _bool("LIVE_TRADING", False)
