@@ -29,6 +29,7 @@ from btc15m_engine import (
     realized_sigma_per_min,
     window_start,
 )
+from telegram_format import cents, message, money, result as tg_result
 
 log = logging.getLogger("binance15m_cycle")
 MODULE = "binance15m"
@@ -410,14 +411,12 @@ def run_binance15m_cycle(config, db, spot, notifier=None, client=None, now=None)
 
     if notifier is not None and getattr(notifier, "enabled", False) and getattr(config, "BN15M_NOTIFY", True):
         try:
-            msg = (
-                f"📄 PAPER · Binance BTC 15m\n"
-                f"Side: {cand['side']}  ·  Tier {cand.get('confidence_tier')}\n"
-                f"Ask≈{cand['market_price']:.3f}  EV≈{cand['ev_net']:.3f}\n"
-                f"p_model UP={cand.get('model_p_up'):.3f}  my_p={cand['my_prob']:.3f}\n"
-                f"Spot≈{cand['spot']:,.0f}  batir {cand['price_to_beat']:,.0f}\n"
-                f"Stake ${getattr(config, 'BN15M_STAKE_USD', 1.0):.2f}  ·  {slug}\n"
-                f"model={MODEL_VERSION}"
+            side = "sube (UP)" if cand["side"] == "UP" else "baja (DOWN)"
+            stake = getattr(config, "BN15M_STAKE_USD", 1.0)
+            msg = message(
+                "🟢", f"BTC {side}", "Binance 15m",
+                f"Apuesta {money(stake)} a {cents(cand['market_price'])} (simulado)",
+                f"Ahora {cand['spot']:,.0f} · a superar {cand['price_to_beat']:,.0f}",
             )
             notifier.send_message(msg)
         except Exception as e:
@@ -484,10 +483,11 @@ def run_binance15m_resolve(config, db, notifier=None, now=None):
             resolved.append({"id": sig["id"], "slug": sig.get("slug"), "outcome": outcome, "pnl": pnl})
             if notifier is not None and getattr(notifier, "enabled", False) and getattr(config, "BN15M_NOTIFY", True):
                 try:
-                    notifier.send_message(
-                        f"Binance 15m paper {outcome}: {sig.get('side')} {sig.get('slug')}\n"
-                        f"ptb={ptb:.2f} final={final:.2f} pnl={pnl:+.3f}"
-                    )
+                    notifier.send_message(tg_result(
+                        None if outcome == "VOID" else pnl, "Binance 15m",
+                        f"Apostaste a {sig.get('side')}",
+                        f"A superar {ptb:,.0f} · cerró en {final:,.0f}",
+                    ))
                 except Exception:
                     pass
         except Exception as e:

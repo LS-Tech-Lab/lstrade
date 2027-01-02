@@ -14,6 +14,7 @@ from polymarket_client import PolymarketClient
 from telegram_notifier import TelegramNotifier
 from risk_manager import calculate_stake, module_drawdown_mult, clamp_r_multiple
 from polymarket_fees import net_r_multiple, accounting_exit_price, paper_pnl
+from telegram_format import balance_of, cents, message, result as tg_result, safe
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 log = logging.getLogger("polymarket_track_results")
@@ -75,6 +76,21 @@ def _settle_paper(db, sig, exit_price, outcome, config):
     except Exception as e:
         log.warning(f"[paper] no se pudo liquidar la señal {sig['id']}: {e}")
     return pnl, (pnl / stake * 100 if stake > 0 else 0.0), fill
+
+
+def _close_message(db, sig, mode, pnl, return_pct, entry, exit_price, why, warning=None):
+    """Mensaje de cierre. Una señal no comprada nunca se presenta como ganancia propia."""
+    subject = safe(sig.get("question"))
+    prices = f"Compra {cents(entry)} → salida {cents(exit_price)}"
+    if mode == "rejected":
+        verdict = "" if return_pct is None else (
+            " Habría ganado." if return_pct >= 0 else " Habría perdido.")
+        return message("⚪", "Señal cerrada, no comprada", "Polymarket", subject, why + verdict, prices)
+    if pnl is None and return_pct is not None:
+        pct = f"{'+' if return_pct >= 0 else '−'}{abs(return_pct):.1f}%"
+        why = f"{why} Resultado {pct}."
+    return tg_result(pnl, "Polymarket", subject, why, prices, warning,
+                     balance=balance_of(db, "polymarket"))
 
 
 def check_open_signals(db, client, notifier, config, open_signals=None, time_budget_seconds=18, request_timeout=6):
@@ -291,43 +307,10 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
                     entry_shown = sig["entry"]
                     if paper:
                         late_return_pct, entry_shown = paper[1], paper[2]
-                    pnl_txt = f" (${pnl_dollars:+.2f})" if pnl_dollars is not None else ""
-                    late_word = "📈 Ganaste" if (late_return_pct or 0) >= 0 else "📉 Perdiste"
-                    if mode == "rejected":
-                        late_word = ("📈 No ejecutada; habría ganado" if (late_return_pct or 0) >= 0
-                                     else "📉 No ejecutada; habría perdido")
-                    late_profit_line = (
-                        f"{late_word} {abs(late_return_pct):.1f}%{pnl_txt}\n"
-                        f"💰 Entrada: ${entry_shown:.3f} → Cierre: ${final_price:.3f}"
-                        if late_return_pct is not None
-                        else f"💰 Entrada: ${entry_shown:.3f} → Cierre: ${final_price:.3f}"
-                    )
-                    # AUDITORÍA (11/09/2026): el aviso de "revisar
-                    # manualmente" solo tiene sentido cuando el resultado
-                    # es una PÉRDIDA -- ahí el stop debería haber saltado
-                    # antes y el precio real de salida en la práctica pudo
-                    # haber sido mejor que el final de mercado (0.00). En
-                    # una GANANCIA, el mercado resolvió completo a favor
-                    # (1.00) -- es el mejor resultado posible, no hay nada
-                    # que "revisar" ni una salida mejor que se haya perdido.
-                    if late_return_pct is not None and late_return_pct >= 0:
-                        closing_note = (
-                            "El mercado resolvió directo a favor de esta posición antes de que "
-                            "el bot llegara a detectar un cruce de target — no hay nada que revisar, "
-                            "es una ganancia real."
-                        )
-                    else:
-                        closing_note = (
-                            "El mercado ya cerró antes de que el bot detectara un cruce de stop.\n"
-                            "Revisar manualmente si esta posición se sostuvo hasta acá en la práctica "
-                            "— el precio real de salida pudo haber sido mejor que el cierre final."
-                        )
-                    notifier.send_message(
-                        f"⚠️ *Señal Polymarket resuelta sin aviso previo* — {sig['question'][:70]}\n\n"
-                        f"Dirección: {sig['direction']}\n"
-                        f"{late_profit_line}\n\n"
-                        f"{closing_note}"
-                    )
+                    notifier.send_message(_close_message(
+                        db, sig, mode, pnl_dollars, late_return_pct, entry_shown, final_price,
+                        "El mercado terminó antes de que el bot pudiera cerrar.",
+                    ))
             continue
 
         outcome = "target" if hit_target else "stop"
@@ -383,38 +366,20 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
         return_pct = ((fill_price - sig["entry"]) / sig["entry"]) * 100 if sig["entry"] > 0 else None
         if paper:
             return_pct, entry_shown = paper[1], paper[2]
-        if return_pct is not None:
-            result_word = "📈 Ganaste" if return_pct >= 0 else "📉 Perdiste"
-            if mode == "rejected":
-                result_word = "📈 No ejecutada; habría ganado" if return_pct >= 0 else "📉 No ejecutada; habría perdido"
-            pnl_txt = f" (${pnl_dollars:+.2f})" if pnl_dollars is not None else ""
-            profit_line = f"{result_word} {abs(return_pct):.1f}%{pnl_txt}\n💰 Entrada: ${entry_shown:.3f} → Salida: ${fill_price:.3f}"
-        else:
-            profit_line = f"💰 Entrada: ${entry_shown:.3f} → Salida: ${fill_price:.3f}"
-
         current_liquidity = client.fetch_order_book_liquidity(sig["token_id"])
         liquidity_warning = (
-            f"⚠️ Liquidez baja al cierre (${current_liquidity:,.0f}) — puede haber costado más "
-            f"caro salir de esta posición en la práctica."
+            f"⚠️ Había poca liquidez (${current_liquidity:,.0f}): salir de verdad habría costado más."
             if current_liquidity is not None and current_liquidity < min_liquidity
             else None
         )
 
-        # Mismo criterio que el fix de Cripto: el resultado real lo dice el
-        # signo del retorno, no cuál nivel (target/stop) fue el que se tocó.
-        won = return_pct >= 0 if return_pct is not None else outcome == "target"
-        emoji = "✅" if won else "🛑"
-        outcome_txt = "tocó el target" if outcome == "target" else "tocó el stop"
-        log.info(f"[{outcome.upper()}] {sig['question'][:60]} ({sig['direction']}) — {profit_line}")
+        level = "Llegó al objetivo." if outcome == "target" else "Tocó el stop."
+        log.info(f"[{outcome.upper()}] {sig['question'][:60]} ({sig['direction']}) — {return_pct}")
         if notifier.enabled:
-            message = (
-                f"{emoji} *Señal Polymarket resuelta* — {sig['question'][:70]}\n\n"
-                f"Dirección: {sig['direction']} ({outcome_txt})\n"
-                f"{profit_line}"
-            )
-            if liquidity_warning:
-                message += f"\n\n{liquidity_warning}"
-            notifier.send_message(message)
+            notifier.send_message(_close_message(
+                db, sig, mode, pnl_dollars, return_pct, entry_shown, fill_price,
+                level, liquidity_warning,
+            ))
         time.sleep(0.2)
 
 def main():

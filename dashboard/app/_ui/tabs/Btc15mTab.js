@@ -14,6 +14,8 @@ import {
   formatPnlDollars,
   parseTs,
 } from "../shared";
+import { TradeList } from "../shared";
+import { More } from "../shared";
 import { computeEquityDrawdown, skipTallyToRows } from "../../../lib/btc15mStats.mjs";
 
 const SIDE_LABEL = { UP: "UP", DOWN: "DOWN" };
@@ -39,16 +41,6 @@ const SKIP_LABEL = {
   sin_probabilidad: "Sin probabilidad modelo",
 };
 
-const GATE_CHIP = {
-  edge: { label: "Edge", cls: "ok" },
-  abierta: { label: "Abierta", cls: "ok" },
-  fuera_ventana: { label: "Fuera de ventana", cls: "" },
-  sin_ptb: { label: "Sin PTB", cls: "fail" },
-  sin_edge: { label: "Sin edge", cls: "fail" },
-  datos: { label: "Datos", cls: "fail" },
-  max_open: { label: "Max open", cls: "" },
-  evaluando: { label: "Evaluando", cls: "" },
-};
 
 function fmtUsd(n, d = 0) {
   if (n == null || Number.isNaN(n)) return "—";
@@ -288,20 +280,17 @@ function LiveEvalCard({ onOpenSignal }) {
       ? Math.min(100, Math.max(0, ((nowTs - live.t_start) / (live.t_end - live.t_start)) * 100))
       : null;
 
-  const gate = live?.gate_label || (live?.would_trade ? "edge" : live?.skip_reason) || "evaluando";
-  const chip = GATE_CHIP[gate] || GATE_CHIP.evaluando;
-
   const signalText = live?.would_trade
-    ? `COMPRAR ${live.side}`
+    ? `Apostar a que ${live.side === "DOWN" ? "baja" : "sube"}`
     : live?.has_open_on_slug
-      ? `ABIERTA · ${live.open_on_slug?.side || live.side || "—"}`
+      ? `Apostado a que ${(live.open_on_slug?.side || live.side) === "DOWN" ? "baja" : "sube"}`
       : loading
         ? "Cargando…"
-        : "SIN ENTRADA";
+        : "Ahora no apuesta";
 
-  const signalClass = live?.would_trade || live?.has_open_on_slug ? "ok" : "fail";
+  const signalClass = live?.would_trade || live?.has_open_on_slug ? "ok" : "";
   const why = live?.would_trade
-    ? `Edge neto ${fmtCents(live.ev_net)} · stake $${live.stake_usd ?? 1}`
+    ? `Apuesta de $${live.stake_usd ?? 1}`
     : SKIP_LABEL[live?.skip_reason] || live?.skip_reason || live?.detail || err || "—";
 
   const dist = live?.distance ?? (live?.spot != null && live?.price_to_beat != null ? live.spot - live.price_to_beat : null);
@@ -311,13 +300,12 @@ function LiveEvalCard({ onOpenSignal }) {
     <div className="card">
       <div className="card-head">
         <div>
-          <h2>Señal actual · BTC 15m</h2>
+          <h2>Bitcoin, próximos 15 minutos</h2>
           <p className="card-subtitle">
-            Evaluación en vivo (paper). Misma lógica que el cycle — no envía órdenes desde el panel.
+            Lo que el bot ve ahora mismo. Simulado.
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <span className={`status ${chip.cls === "fail" ? "halted" : "online"}`}>{chip.label}</span>
           <span className={`status ${live?.enabled === false ? "halted" : "online"}`}>
             {live?.enabled === false ? "Off" : loading ? "…" : "En vivo"}
           </span>
@@ -328,25 +316,6 @@ function LiveEvalCard({ onOpenSignal }) {
         <div className={signalClass} style={{ fontSize: "clamp(28px, 5vw, 40px)", fontWeight: 700, lineHeight: 1.1 }}>
           {signalText}
         </div>
-        {(live?.confidence_tier || live?.would_trade) && live?.confidence_tier && (
-          <span style={{ fontSize: 13, fontWeight: 650, padding: "4px 10px", borderRadius: 99, border: "1px solid var(--border)" }}>
-            Tier {live.confidence_tier}
-          </span>
-        )}
-        {live?.side && (
-          <span
-            style={{
-              fontSize: 13,
-              fontWeight: 650,
-              padding: "4px 10px",
-              borderRadius: 99,
-              border: "1px solid var(--border)",
-              color: live.side === "UP" ? "var(--pos)" : "var(--neg)",
-            }}
-          >
-            {live.side}
-          </span>
-        )}
       </div>
       <p className="card-subtitle" style={{ marginTop: 6 }}>{why}</p>
 
@@ -358,16 +327,18 @@ function LiveEvalCard({ onOpenSignal }) {
           gap: "10px 16px",
         }}
       >
-        <RowField label="Contrato" value={
-          live?.slug ? (
-            <a href={live.polymarket_url || `https://polymarket.com/event/${live.slug}`} target="_blank" rel="noreferrer">
-              {String(live.slug).replace("btc-updown-15m-", "…")}
-            </a>
-          ) : "—"
-        } />
-        <RowField label="Countdown" value={fmtCountdown(remaining)} />
-        <RowField label="Spot" value={fmtUsd(live?.spot)} />
-        <RowField label="A superar (TWAP)" value={fmtUsd(live?.price_to_beat)} />
+        <RowField label="Quedan" value={fmtCountdown(remaining)} />
+        <RowField label="Bitcoin ahora" value={fmtUsd(live?.spot)} />
+        <RowField label="A superar" value={fmtUsd(live?.price_to_beat)} />
+      </div>
+
+      <More title="Ver datos del cálculo">
+        {live?.slug && (
+          <p className="card-subtitle">
+            <a href={live.polymarket_url || `https://polymarket.com/event/${live.slug}`} target="_blank" rel="noreferrer">Abrir el contrato en Polymarket</a>
+          </p>
+        )}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: "10px 16px" }}>
         <RowField
           label="Distancia"
           value={dist == null ? "—" : `${dist >= 0 ? "+" : ""}${Number(dist).toFixed(0)}${live?.distance_bps != null ? ` (${signed(live.distance_bps, 1, " bp")})` : ""}`}
@@ -425,6 +396,7 @@ function LiveEvalCard({ onOpenSignal }) {
         {live?.ts ? ` · ${new Date(live.ts).toLocaleTimeString()}` : ""}
       </p>
       <SkipHistogram tally={live?.skip_tally} />
+      </More>
     </div>
   );
 }
@@ -441,45 +413,25 @@ function EquityModuleCard({ points }) {
 }
 
 function OpenTable({ rows }) {
-  if (!rows?.length) return <p className="empty">Sin señales BTC 15m abiertas ahora mismo.</p>;
-  return (
-    <RowCarousel
-      rows={rows}
-      renderRow={(r) => (
-        <WithIcons>
-          <RowField label="Lado" value={SIDE_LABEL[r.side] || r.side} />
-          <RowField label="Slug" value={r.slug?.replace?.("btc-updown-15m-", "…") || r.slug} />
-          <RowField label="Entrada" value={fmtCents(r.market_price ?? r.eff_price, 0)} />
-          <RowField label="p modelo" value={fmtPct(r.my_prob)} />
-          <RowField label="EV al entrar" value={fmtCents(r.ev_net)} />
-          <RowField label="Spot / PTB" value={`${fmtUsd(r.spot)} / ${fmtUsd(r.price_to_beat)}`} />
-          <RowField label="σ" value={r.sigma_min != null ? `${(r.sigma_min * 10000).toFixed(1)} bp` : "—"} />
-          <RowField label="Restantes" value={r.remaining_s != null ? fmtCountdown(r.remaining_s) : "—"} />
-          <RowField label="Señal" value={formatDateTime(parseTs(r.ts_signaled))} />
-        </WithIcons>
-      )}
-    />
-  );
+  const items = (rows || []).map((r) => ({
+    key: r.id,
+    title: `Bitcoin ${r.side === "UP" ? "sube" : "baja"}`,
+    detail: `Compra ${Math.round((r.market_price || 0) * 100)}¢`,
+    when: r.ts_signaled,
+  }));
+  return <TradeList items={items} empty="No hay apuestas abiertas." />;
 }
 
 function ResolvedTable({ rows }) {
-  if (!rows?.length) return <p className="empty">Todavía no hay señales BTC 15m resueltas.</p>;
-  return (
-    <RowCarousel
-      rows={rows}
-      renderRow={(r) => (
-        <WithIcons>
-          <RowField label="Lado" value={SIDE_LABEL[r.side] || r.side} />
-          <RowField label="Resultado" value={r.outcome} />
-          <RowField label="PnL" value={formatPnlDollars(r.pnl_dollars)} />
-          <RowField label="Entrada" value={fmtCents(r.eff_price, 1)} />
-          <RowField label="p" value={fmtPct(r.my_prob)} />
-          <RowField label="Spot/PTB" value={`${fmtUsd(r.spot)} / ${fmtUsd(r.price_to_beat)}`} />
-          <RowField label="Resuelto" value={formatDateTime(parseTs(r.ts_resolved))} />
-        </WithIcons>
-      )}
-    />
-  );
+  const items = (rows || []).map((r) => ({
+    key: r.id,
+    title: `Bitcoin ${r.side === "UP" ? "sube" : "baja"}`,
+    detail: `Compra ${Math.round((r.market_price || 0) * 100)}¢`,
+    when: r.ts_resolved,
+    pnl: r.pnl_dollars,
+    note: r.outcome === "void" ? "anulada" : "",
+  }));
+  return <TradeList items={items} empty="Todavía no hay apuestas cerradas." />;
 }
 
 function Breakdown({ rows }) {
@@ -532,8 +484,7 @@ function exportCsv(filename, rows) {
 }
 
 export default function Btc15mTab({ data }) {
-  const [selectedWindow, setSelectedWindow] = useState("historico");
-  const [view, setView] = useState("todo"); // todo | vivo | stats | historial
+  const [selectedWindow, setSelectedWindow] = useState("historico"); // todo | vivo | stats | historial
   const [sound, setSound] = useState(false);
   const byWindow = data.btc15m_by_window || [];
   const selectedWin = byWindow.find((w) => w.window === selectedWindow) || byWindow[0];
@@ -577,61 +528,26 @@ export default function Btc15mTab({ data }) {
     [sound],
   );
 
-  const showLive = view === "todo" || view === "vivo";
-  const showStats = view === "todo" || view === "stats";
-  const showHist = view === "todo" || view === "historial";
 
   return (
     <>
+      <LiveEvalCard onOpenSignal={onOpenSignal} />
+      <PerformanceCard
+        title="Rendimiento — BTC 15m"
+        subtitle="Simulado, con $10 iniciales y apuestas de $1."
+        emptyMessage="Sin señales resueltas todavía — las métricas aparecen al liquidar los primeros contratos de 15 min."
+        statCards={buildStatCards(data.btc15m_stats)}
+      />
+      <EquityModuleCard points={data.equity_btc15m} />
       <div className="card">
-        <h2>BTC 15m · Polymarket (paper)</h2>
-        <p className="card-subtitle">
-          Sustituye al módulo Kalshi. Opera en papel los contratos <code>btc-updown-15m-*</code>: estima P(UP) con volatilidad de 1 min
-          y el TWAP efectivo de Chainlink, mezcla con el mid del libro y compra UP o DOWN cuando hay ventaja neta tras comisión.
-          <strong> Capital del módulo: $10 · apuesta piso $1</strong> (sin órdenes on-chain).
-        </p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
-          {[
-            ["todo", "Todo"],
-            ["vivo", "En vivo"],
-            ["stats", "Análisis"],
-            ["historial", "Historial"],
-          ].map(([id, lab]) => (
-            <button
-              key={id}
-              type="button"
-              className="btn"
-              onClick={() => setView(id)}
-              style={{
-                opacity: view === id ? 1 : 0.7,
-                borderColor: view === id ? "var(--acc, #3d8bfd)" : undefined,
-              }}
-            >
-              {lab}
-            </button>
-          ))}
-          <button type="button" className="btn" onClick={toggleSound}>
-            Sonido {sound ? "on" : "off"}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => exportCsv("btc15m_resolved.csv", data.btc15m_resolved || [])}
-            disabled={!data.btc15m_resolved?.length}
-          >
-            Export CSV resueltas
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => exportCsv("btc15m_open.csv", data.btc15m_open || [])}
-            disabled={!data.btc15m_open?.length}
-          >
-            Export CSV abiertas
-          </button>
-        </div>
+        <h2>Señales abiertas ({data.btc15m_open?.length || 0})</h2>
+        <OpenTable rows={data.btc15m_open} />
       </div>
-
+      <div className="card">
+        <h2>Historial reciente</h2>
+        <ResolvedTable rows={data.btc15m_resolved} />
+      </div>
+      <More>
       <div className="card">
         <h2>Reglas del mercado</h2>
         <p className="card-subtitle">
@@ -644,14 +560,10 @@ export default function Btc15mTab({ data }) {
         </p>
       </div>
 
-      {showLive && <LiveEvalCard onOpenSignal={onOpenSignal} />}
-
-      {showStats && (
-        <>
           <WindowSelect byWindow={byWindow} value={selectedWindow} onChange={setSelectedWindow} />
           <PerformanceCard
-            title={`Rendimiento — BTC 15m${selectedWin ? ` · ${selectedWin.label}` : ""}`}
-            subtitle="Retorno por dólar apostado. «Real − prometido» negativo de forma sostenida = sin ventaja."
+            title={`Detalle por periodo${selectedWin ? ` · ${selectedWin.label}` : ""}`}
+            subtitle="Por periodo. Retorno por dólar apostado. «Real − prometido» negativo de forma sostenida = sin ventaja."
             emptyMessage="Sin señales resueltas todavía — las métricas aparecen al liquidar los primeros contratos de 15 min."
             statCards={buildStatCards(stats)}
           />
@@ -661,7 +573,6 @@ export default function Btc15mTab({ data }) {
             emptyMessage="Todavía no hay señales resueltas para calibrar."
             calibration={calibration}
           />
-          <EquityModuleCard points={data.equity_btc15m} />
           <EdgeSeriesCard series={data.btc15m_edge_series} />
           <div className="card">
             <h2>Desglose por lado</h2>
@@ -688,22 +599,28 @@ export default function Btc15mTab({ data }) {
             subtitle="|spot − price_to_beat| en basis points al entrar."
             rows={data.btc15m_by_distance}
           />
-        </>
-      )}
-
-      {showHist && (
-        <>
-          <div className="card">
-            <h2>Señales abiertas ({data.btc15m_open?.length || 0})</h2>
-            <p className="card-subtitle">Posición paper abierta (hold hasta resolución).</p>
-            <OpenTable rows={data.btc15m_open} />
-          </div>
-          <div className="card">
-            <h2>Historial reciente</h2>
-            <ResolvedTable rows={data.btc15m_resolved} />
-          </div>
-        </>
-      )}
+        <div className="halt-actions">
+          <button type="button" className="ghost-btn" onClick={toggleSound}>
+            Sonido {sound ? "on" : "off"}
+          </button>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => exportCsv("btc15m_resolved.csv", data.btc15m_resolved || [])}
+            disabled={!data.btc15m_resolved?.length}
+          >
+            Export CSV resueltas
+          </button>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => exportCsv("btc15m_open.csv", data.btc15m_open || [])}
+            disabled={!data.btc15m_open?.length}
+          >
+            Export CSV abiertas
+          </button>
+        </div>
+      </More>
     </>
   );
 }

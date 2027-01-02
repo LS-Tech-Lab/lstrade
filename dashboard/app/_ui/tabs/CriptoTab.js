@@ -1,7 +1,8 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState } from "react";
-import { DimensionTable, EquityCard, GLOSSARY, Glossary, Icon, Info, PerformanceCard, PlainSummary, RowCarousel, RowField, WindowSelect, WithIcons, directionLabel, formatDateTime, formatMoney, formatPnlDollars, formatTime, parseTs } from "../shared";
+import { More, DimensionTable, EquityCard, GLOSSARY, Glossary, Icon, Info, PerformanceCard, PlainSummary, RowCarousel, RowField, WindowSelect, WithIcons, directionLabel, formatDateTime, formatMoney, formatPnlDollars, formatTime, parseTs } from "../shared";
+import { TradeList } from "../shared";
 
 // Traduce los códigos internos (los mismos que usa el motor en Python) a
 // una frase corta y clara — evita que alguien sin contexto tenga que
@@ -218,36 +219,13 @@ function riskRewardStats(entry, stop, target) {
 }
 
 function CryptoOpenTable({ rows }) {
-  return (
-    <RowCarousel
-      items={rows}
-      keyExtractor={(r) => r.id}
-      emptyMessage="Sin posiciones cripto abiertas ahora mismo."
-      renderFields={(r) => {
-        const rrStats = riskRewardStats(r.entry_price, r.current_stop, r.target_price);
-        return (
-          <>
-            <RowField label="Símbolo" value={r.symbol} />
-            <RowField label="Dirección" value={directionLabel(r.direction)} />
-            <RowField label="Entrada" value={formatMoney(r.entry_price)} />
-            <RowField
-              label="Target"
-              value={rrStats ? `${formatMoney(r.target_price)} (+${rrStats.rewardPct.toFixed(1)}%)` : formatMoney(r.target_price)}
-              tone="ok"
-            />
-            <RowField
-              label="Stop"
-              value={rrStats ? `${formatMoney(r.current_stop)} (-${rrStats.riskPct.toFixed(1)}%)` : formatMoney(r.current_stop)}
-              tone="fail"
-            />
-            <RowField label="Ratio R:B" value={rrStats?.rr ? `1 : ${rrStats.rr.toFixed(2)}` : "—"} />
-            <RowField label="Tamaño" value={r.position_size?.toFixed(6)} />
-            <RowField label="Abierta" value={formatDateTime(parseTs(r.ts_opened))} />
-          </>
-        );
-      }}
-    />
-  );
+  const items = (rows || []).map((r) => ({
+    key: r.id,
+    title: `${r.direction === "SHORT" ? "Venta" : "Compra"} de ${r.symbol}`,
+    detail: `Entrada ${formatMoney(r.entry_price)}, objetivo ${formatMoney(r.target_price)}, stop ${formatMoney(r.current_stop)}`,
+    when: r.ts_opened,
+  }));
+  return <TradeList items={items} empty="No hay posiciones abiertas." />;
 }
 
 // NUEVO (16/09/2026, pedido del usuario): Cripto tenía bitácora de
@@ -257,48 +235,14 @@ function CryptoOpenTable({ rows }) {
 // (outcome es "target"/"stop", no "win"/"loss"/"void") y con el P&L real
 // que ahora sí se guarda (ver close_trade_with_outcome en supabase_db.py/db.py).
 function CryptoResolvedTable({ rows }) {
-  if (!rows || rows.length === 0) {
-    return <p className="empty">Todavía no hay trades de Cripto cerrados.</p>;
-  }
-  return (
-    <RowCarousel
-      items={rows}
-      keyExtractor={(r) => r.id}
-      emptyMessage="Todavía no hay trades de Cripto cerrados."
-      renderFields={(r) => {
-        // FIX (18/09/2026): antes "isWin" salía de outcome === "target",
-        // igual que el bug ya corregido el 08/09 en computeStats (route.js)
-        // para el win_rate agregado -- un trade que cierra por trailing
-        // stop en verde (outcome="stop" con r_multiple>0) se mostraba acá
-        // como derrota (badge rojo "TOCÓ STOP"), aunque el win rate de
-        // arriba ya lo contaba bien como ganancia. Ahora el veredicto
-        // (color/tone) sale del signo de r_multiple, igual que route.js;
-        // outcome solo decide el texto informativo del motivo de salida.
-        const isWin = r.r_multiple !== null && r.r_multiple !== undefined && r.r_multiple > 0;
-        const badgeClass = isWin ? "result-win" : "result-loss";
-        const badgeText = r.outcome === "target"
-          ? "✅ TOCÓ TARGET"
-          : (isWin ? "✅ STOP EN GANANCIA" : "🛑 TOCÓ STOP");
-        return (
-          <>
-            <RowField label="Símbolo" value={r.symbol} />
-            <RowField label="Dirección" value={directionLabel(r.direction)} />
-            <RowField label="Entrada" value={formatMoney(r.entry_price)} />
-            <RowField label="Salida" value={formatMoney(r.exit_price)} />
-            <RowField label="R-múltiplo" tone={r.r_multiple > 0 ? "ok" : r.r_multiple < 0 ? "fail" : ""}
-              value={r.r_multiple !== null && r.r_multiple !== undefined ? `${r.r_multiple >= 0 ? "+" : ""}${r.r_multiple.toFixed(2)}R` : "—"} />
-            <RowField label="P&L real" tone={r.pnl_dollars > 0 ? "ok" : r.pnl_dollars < 0 ? "fail" : ""}
-              value={r.pnl_dollars !== null && r.pnl_dollars !== undefined ? formatPnlDollars(r.pnl_dollars) : "—"} />
-            <RowField label="Arriesgado" value={r.stake_dollars ? formatMoney(r.stake_dollars) : "—"} />
-            <RowField label="Resultado" tone={isWin ? "ok" : "fail"} value={
-              <span className={`result-badge ${badgeClass}`}><WithIcons text={badgeText} /></span>
-            } />
-            <RowField label="Cerrada" value={r.ts_closed ? formatDateTime(parseTs(r.ts_closed)) : "—"} />
-          </>
-        );
-      }}
-    />
-  );
+  const items = (rows || []).map((r) => ({
+    key: r.id,
+    title: `${r.direction === "SHORT" ? "Venta" : "Compra"} de ${r.symbol}`,
+    detail: `Entrada ${formatMoney(r.entry_price)}, salida ${formatMoney(r.exit_price)}`,
+    when: r.ts_closed,
+    pnl: r.pnl_dollars,
+  }));
+  return <TradeList items={items} empty="Todavía no hay operaciones cerradas." />;
 }
 
 // NUEVO: carrusel horizontal para las tarjetas de indicadores. Antes era
@@ -470,7 +414,6 @@ export default function CriptoTab({ data, onReload }) {
       )}
       {/* En halt el aviso rojo de arriba ya lo dice (y trae el botón de reinicio). */}
       {!data.halted && <PlainSummary halted={data.halted} haltReason={data.halt_reason} stats={data.stats} label="cripto" />}
-      <CryptoSkipCard tally={data.crypto_skip_tally} lastCycle={data.crypto_last_cycle} />
       <WindowSelect byWindow={byWindow} value={selectedWindow} onChange={setSelectedWindow} />
       <PerformanceCard title={`Rendimiento${selectedWin ? ` — ${selectedWin.label}` : ""}`}
         emptyMessage="Sin trades cerrados todavía en esta ventana — las métricas aparecen cuando haya resultados reales."
@@ -479,6 +422,18 @@ export default function CriptoTab({ data, onReload }) {
         subtitle="Evolución del capital simulado del módulo cripto."
         points={data.equity}
         riskContext={data.equity_crypto_drawdown} />
+      <div className="card">
+        <h2>Posiciones abiertas</h2>
+        <p className="card-subtitle">Operaciones abiertas que todavía no llegaron a su target ni a su stop.</p>
+        <CryptoOpenTable rows={data.crypto_open} />
+      </div>
+      <div className="card">
+        <h2>Historial reciente</h2>
+        <p className="card-subtitle">Los últimos trades cerrados, con el monto arriesgado y el P&L real.</p>
+        <CryptoResolvedTable rows={data.crypto_resolved} />
+      </div>
+      <More>
+      <CryptoSkipCard tally={data.crypto_skip_tally} lastCycle={data.crypto_last_cycle} />
       <div className="card">
         <h2>Mercado ahora</h2>
         <p className="card-subtitle">Estado actual de cada símbolo que sigue el bot. No implica que vaya a operar; los términos se explican en el glosario, al final.</p>
@@ -489,16 +444,6 @@ export default function CriptoTab({ data, onReload }) {
             Esperando el primer ciclo exitoso — las tarjetas aparecen solas apenas se guarde el primer snapshot.
           </p>
         )}
-      </div>
-      <div className="card">
-        <h2>Posiciones abiertas</h2>
-        <p className="card-subtitle">Operaciones abiertas que todavía no llegaron a su target ni a su stop.</p>
-        <CryptoOpenTable rows={data.crypto_open} />
-      </div>
-      <div className="card">
-        <h2>Historial reciente</h2>
-        <p className="card-subtitle">Los últimos trades cerrados, con el monto arriesgado y el P&L real.</p>
-        <CryptoResolvedTable rows={data.crypto_resolved} />
       </div>
       <div className="card">
         <h2>Bitácora de decisiones</h2>
@@ -538,6 +483,7 @@ export default function CriptoTab({ data, onReload }) {
         )}
       </div>
       <Glossary />
+      </More>
     </>
   );
 }

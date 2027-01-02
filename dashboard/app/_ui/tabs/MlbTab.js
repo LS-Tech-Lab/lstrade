@@ -1,7 +1,8 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState } from "react";
-import { CalibrationCard, EquityCard, GLOSSARY, Glossary, PerformanceCard, PlainSummary, RowCarousel, RowField, WindowSelect, WithIcons, formatDateTime, formatMoney, formatPnlDollars, parseTs } from "../shared";
+import { More, CalibrationCard, EquityCard, GLOSSARY, Glossary, PerformanceCard, PlainSummary, RowCarousel, RowField, WindowSelect, WithIcons, formatDateTime, formatMoney, formatPnlDollars, parseTs } from "../shared";
+import { TradeList } from "../shared";
 
 function buildMlbStatCards(stats) {
   if (!stats || stats.n === 0) return null;
@@ -38,73 +39,27 @@ function mlbReturnPct(row) {
 // tarjetas — mismo patrón que Polymarket/Cripto/Clima (ver comentario de
 // WeatherOpenTable arriba).
 function MlbOpenTable({ rows }) {
-  return (
-    <RowCarousel
-      items={rows}
-      keyExtractor={(r) => r.id}
-      emptyMessage="Sin señales de MLB abiertas ahora mismo."
-      renderFields={(r) => (
-        <>
-          <RowField label="Partido" value={`${r.away_team} @ ${r.home_team}`} />
-          <RowField label="Lado" value={r.direction === "YES" ? r.home_team : r.away_team} />
-          <RowField label="Mi prob." value={r.my_prob !== null && r.my_prob !== undefined ? `${(r.my_prob * 100).toFixed(1)}%` : "—"} />
-          <RowField label="Precio mkt" value={r.market_price !== null && r.market_price !== undefined ? `$${r.market_price.toFixed(3)}` : "—"} />
-          <RowField label="EV" tone={r.ev >= 0 ? "ok" : "fail"}
-            value={r.ev !== null && r.ev !== undefined ? `${r.ev >= 0 ? "+" : ""}${(r.ev * 100).toFixed(1)}%` : "—"} />
-          <RowField label="Confianza" value={r.confidence !== null && r.confidence !== undefined ? `${r.confidence}/5` : "—"} />
-          <RowField label="Enviada" value={formatDateTime(parseTs(r.ts_signaled))} />
-        </>
-      )}
-    />
-  );
+  const items = (rows || []).map((r) => ({
+    key: r.id,
+    title: `${r.away_team} en ${r.home_team}`,
+    detail: `Apuesta a ${r.direction === "YES" ? r.home_team : r.away_team}`,
+    when: r.ts_signaled,
+  }));
+  return <TradeList items={items} empty="No hay apuestas abiertas." />;
 }
 
 // CAMBIADO (05/09/2026): mismo patrón de carrusel que el resto — ver
 // comentario de WeatherOpenTable arriba.
 function MlbResolvedTable({ rows }) {
-  if (!rows || rows.length === 0) {
-    return <p className="empty">Todavía no hay señales de MLB resueltas.</p>;
-  }
-  return (
-    <RowCarousel
-      items={rows}
-      keyExtractor={(r) => r.id}
-      emptyMessage="Todavía no hay señales de MLB resueltas."
-      renderFields={(r) => {
-        const ret = mlbReturnPct(r);
-        const sideTeam = r.direction === "YES" ? r.home_team : r.away_team;
-        const isWin = r.outcome === "win";
-        const isStop = r.outcome === "stop";
-        // FIX (07/09/2026): faltaba el caso "void" (partido cancelado sin
-        // jugarse, ver run_mlb_track_results en app.py) -- antes de esto
-        // caía en el badge de "❌ PERDIÓ", que no es lo que pasó.
-        const isVoid = r.outcome === "void";
-        const badgeClass = isWin ? "result-win" : isStop ? "result-stop" : isVoid ? "result-stop" : "result-loss";
-        const badgeText = isWin ? `✅ GANÓ (${sideTeam})` : isStop ? `🛑 STOP-LOSS (${sideTeam})`
-          : isVoid ? "⚪ PARTIDO CANCELADO" : `❌ PERDIÓ (${sideTeam})`;
-        return (
-          <>
-            <RowField label="Partido" value={`${r.away_team} @ ${r.home_team}`} />
-            <RowField label="Lado" value={sideTeam} />
-            <RowField label="Mi prob." value={r.my_prob !== null && r.my_prob !== undefined ? `${(r.my_prob * 100).toFixed(1)}%` : "—"} />
-            <RowField label="Precio mkt" value={r.market_price !== null && r.market_price !== undefined ? `$${r.market_price.toFixed(3)}` : "—"} />
-            <RowField label="Retorno" tone={ret !== null ? (ret >= 0 ? "ok" : "fail") : ""}
-              value={ret !== null ? `${ret >= 0 ? "+" : ""}${ret.toFixed(0)}%` : "—"} />
-            <RowField label="P&L real" tone={r.pnl_dollars > 0 ? "ok" : r.pnl_dollars < 0 ? "fail" : ""}
-              value={
-                r.pnl_dollars !== null && r.pnl_dollars !== undefined
-                  ? `${formatPnlDollars(r.pnl_dollars)}${r.stake_dollars ? ` (apostado ${formatMoney(r.stake_dollars)})` : ""}`
-                  : "—"
-              } />
-            <RowField label="Resultado" tone={isWin ? "ok" : "fail"} value={
-              <span className={`result-badge ${badgeClass}`}><WithIcons text={badgeText} /></span>
-            } />
-            <RowField label="Resuelta" value={r.ts_resolved ? formatDateTime(parseTs(r.ts_resolved)) : "—"} />
-          </>
-        );
-      }}
-    />
-  );
+  const items = (rows || []).map((r) => ({
+    key: r.id,
+    title: `${r.away_team} en ${r.home_team}`,
+    detail: `Apuesta a ${r.direction === "YES" ? r.home_team : r.away_team}`,
+    when: r.ts_resolved,
+    pnl: r.pnl_dollars,
+    note: r.outcome === "void" ? "anulada" : "",
+  }));
+  return <TradeList items={items} empty="Todavía no hay apuestas cerradas." />;
 }
 
 // Rango de fechas legible en español (ej. "9 sept 2026 – 12 sept 2026")
@@ -167,6 +122,20 @@ export default function MlbTab({ data }) {
     <>
       <PlainSummary halted={false} stats={data.mlb_stats} label="MLB" />
 
+      <EquityCard title="Equity — MLB"
+        subtitle="Evolución del capital simulado del módulo."
+        points={data.equity_mlb} />
+
+      <div className="card">
+        <h2>Señales abiertas ({data.mlb_open?.length || 0})</h2>
+        <p className="card-subtitle">Partidos de hoy donde el modelo (log5 + localía + pitchers probables) encontró ventaja contra el precio de Polymarket.</p>
+        <MlbOpenTable rows={data.mlb_open} />
+      </div>
+      <div className="card">
+        <h2>Historial reciente</h2>
+        <MlbResolvedTable rows={data.mlb_resolved} />
+      </div>
+      <More title="Rendimiento y análisis detallado">
       {byVersion.length > 0 && (
         <div className="version-select-row">
           <label className="version-select-label">
@@ -222,20 +191,8 @@ export default function MlbTab({ data }) {
         </>
       )}
 
-      <EquityCard title="Equity — MLB"
-        subtitle="Evolución del capital simulado del módulo."
-        points={data.equity_mlb} />
-
-      <div className="card">
-        <h2>Señales abiertas ({data.mlb_open?.length || 0})</h2>
-        <p className="card-subtitle">Partidos de hoy donde el modelo (log5 + localía + pitchers probables) encontró ventaja contra el precio de Polymarket.</p>
-        <MlbOpenTable rows={data.mlb_open} />
-      </div>
-      <div className="card">
-        <h2>Historial reciente</h2>
-        <MlbResolvedTable rows={data.mlb_resolved} />
-      </div>
       <Glossary />
+      </More>
     </>
   );
 }

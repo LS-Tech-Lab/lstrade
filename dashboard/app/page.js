@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { Icon, parseTs } from "./_ui/shared";
+import { Icon } from "./_ui/shared";
 import CriptoTab from "./_ui/tabs/CriptoTab";
+import ResumenTab from "./_ui/tabs/ResumenTab";
 const Btc15mTab = dynamic(() => import("./_ui/tabs/Btc15mTab"), { loading: () => <TabSkeleton /> });
 const Binance15mTab = dynamic(() => import("./_ui/tabs/Binance15mTab"), { loading: () => <TabSkeleton /> });
 const PolymarketTab = dynamic(() => import("./_ui/tabs/PolymarketTab"), { loading: () => <TabSkeleton /> });
@@ -21,8 +22,9 @@ const MlbTab = dynamic(() => import("./_ui/tabs/MlbTab"), { loading: () => <TabS
 // de clima en cron-job.org).
 const DASHBOARD_SHOW_WEATHER_TAB = false;
 
-const TAB_IDS = ["cripto", "btc15m", "bn15m", "polymarket", ...(DASHBOARD_SHOW_WEATHER_TAB ? ["clima"] : []), "mlb"];
+const TAB_IDS = ["resumen", "cripto", "btc15m", "bn15m", "polymarket", ...(DASHBOARD_SHOW_WEATHER_TAB ? ["clima"] : []), "mlb"];
 const TAB_LABELS = {
+  resumen: "Resumen",
   cripto: "Cripto",
   btc15m: "BTC 15m",
   bn15m: "Binance 15m",
@@ -71,9 +73,9 @@ function Tabs({ active, onChange }) {
 }
 
 function tabFromHash() {
-  if (typeof window === "undefined") return "cripto";
+  if (typeof window === "undefined") return "resumen";
   const h = window.location.hash.replace("#", "");
-  return TAB_IDS.includes(h) ? h : "cripto";
+  return TAB_IDS.includes(h) ? h : "resumen";
 }
 
 // Esqueletos de carga: reservan el espacio (sin saltos de layout) y avisan
@@ -185,7 +187,7 @@ export default function Dashboard() {
   // anterior exitosa, un fallo transitorio (timeout, blip de red) no borra la
   // pantalla; se sigue mostrando el último dato bueno con un aviso.
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("cripto");
+  const [tab, setTab] = useState("resumen");
   const [updatedAt, setUpdatedAt] = useState(null);
 
   const inFlight = useRef(false);
@@ -302,7 +304,7 @@ export default function Dashboard() {
           <span className="brand-mark" aria-hidden="true"><Icon name="trend" size={18} /></span>
           <div>
             <h1>Trader IA 24/7</h1>
-            <p className="header-subtitle">Cripto y mercados de predicción</p>
+            <p className="header-subtitle">Tu bot de operaciones simuladas</p>
           </div>
         </div>
         <div className="header-actions">
@@ -323,16 +325,14 @@ export default function Dashboard() {
           No se pudo cargar: {failedLabels.join(", ")}. Esas secciones pueden verse vacías o desactualizadas.
         </div>
       )}
-      {data.pending.length > 0 && (
+      {tab !== "resumen" && data.pending.length > 0 && (
         <div className="pending-banner" role="status">
-          Esperando tu respuesta en Telegram para: {data.pending.map((p) => {
-            const minutesAgo = p.ts ? Math.round((Date.now() - parseTs(p.ts).getTime()) / 60000) : null;
-            return minutesAgo !== null ? `${p.symbol} (llegó hace ${minutesAgo} min)` : p.symbol;
-          }).join(", ")}
+          Esperando tu respuesta en Telegram para: {data.pending.map((p) => p.symbol).join(", ")}
         </div>
       )}
       <Tabs active={tab} onChange={changeTab} />
       <div role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === "resumen" && <ResumenTab data={data} onOpen={changeTab} />}
         {tab === "cripto" && <CriptoTab data={data} onReload={load} />}
         {tab === "btc15m" && <Btc15mTab data={data} />}
         {tab === "bn15m" && <Binance15mTab data={data} />}

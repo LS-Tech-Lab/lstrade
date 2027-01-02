@@ -10,6 +10,7 @@ import concurrent.futures  # NUEVO (Semana 2): Para concurrencia en descargas de
 from config import Config
 from db import Database
 from format_utils import format_days
+from telegram_format import cents, message, money, safe
 from polymarket_categories import categorize
 from polymarket_client import PolymarketClient
 from polymarket_signal_engine import (
@@ -54,95 +55,42 @@ def build_market_watch_text(parsed_markets, markdown=False):
     
     return "\n".join(lines)
 
-def build_polymarket_memo(signal, markdown=False):
+def build_polymarket_memo(signal, markdown=False, execution=None):
     """
-    Construye el memo de decisión para un mercado de Polymarket.
+    Un solo mensaje por señal: qué se apuesta, cuánto, y cuándo se cierra.
 
-    FIX: el link nunca aparecía porque generate_polymarket_signal() arma
-    signal["market"] a mano en polymarket_signal_engine.py y no copiaba
-    "url" del dict original — el dato existía, se perdía en el camino.
-    De paso se agregan yes_label/no_label (mismo origen): en mercados
-    "A vs B" las opciones en Polymarket son los nombres de los dos lados,
-    no "Yes"/"No" — mostrar solo la dirección interna sin el nombre real
-    no le decía al usuario qué tocar en la página.
-
-    AUDITORÍA (11/09/2026): mismo criterio de claridad que ya se aplicó
-    al memo de cripto (format_utils.build_crypto_memo) — el plan de
-    salida pasa de una sola línea corrida a mostrar también el % de
-    distancia de cada nivel respecto a la entrada y el ratio riesgo/
-    beneficio explícito (antes solo se podía inferir mirando los tres
-    precios). El plazo de cierre usa format_days() en vez de días fijos
-    ("0.1 días" es difícil de leer de un vistazo — ahora sale en horas
-    o minutos cuando el mercado cierra pronto).
+    `execution` es el resultado del ejecutor (paper/live); sin él se muestra la
+    señal sola. signal["market"] trae yes_label/no_label porque en mercados
+    "A vs B" las opciones son los nombres de cada lado, no "Yes"/"No".
     """
     m = signal["market"]
-    lines = []
-    title = f"🎯 *SEÑAL POLYMARKET* — {m['question'][:70]}" if markdown else f"🎯 SEÑAL POLYMARKET — {m['question'][:70]}"
-    lines.append(title)
-    lines.append("")
+    yes = signal["direction"] == "YES"
+    pick = m.get("yes_label", "Sí") if yes else m.get("no_label", "No")
+    price = m["yes_price"] if yes else m["no_price"]
+    execution = execution or {}
+    filled = execution.get("status") == "filled"
+    if filled:
+        price = execution.get("fill_price") or price
 
-    direction = signal["direction"]
-    pick_label = m.get("yes_label", "Sí") if direction == "YES" else m.get("no_label", "No")
-    other_label = m.get("no_label", "No") if direction == "YES" else m.get("yes_label", "Sí")
-    pick_price = m["yes_price"] if direction == "YES" else m["no_price"]
-    other_price = m["no_price"] if direction == "YES" else m["yes_price"]
-    # AUDITORÍA (07/09/2026): estrellas de confianza, igual que ya muestran
-    # los mensajes de Cripto y MLB — antes era el único de los cuatro
-    # motores que mostraba "confianza X/5" en número pelado.
-    stars = "★" * signal["confidence"] + "☆" * (5 - signal["confidence"])
-    lines.append(f"📌 Comprar: \"{pick_label}\" @ ${pick_price:.3f}")
-    lines.append(f"   (la otra opción, \"{other_label}\", está a ${other_price:.3f})")
-    lines.append(f"⭐ Confianza: {stars} ({signal['confidence']}/5)")
+    lines = [safe(m["question"]), f"Apuesta: {safe(pick, 30)} a {cents(price)}"]
+    if filled:
+        mode = " (simulado)" if execution.get("mode", "paper") == "paper" else ""
+        lines.append(f"Puesto: {money(execution.get('stake_dollars'))}{mode}")
+    elif execution:
+        lines.append(f"No se compró: {safe(execution.get('reason') or execution.get('status'), 80)}")
 
-    opp = signal.get("opportunity")
-    if opp:
-        b = opp["breakdown"]
-        lines.append(
-            f"📊 Score de oportunidad: {opp['opportunity_score']:.0f}/100 "
-            f"(Edge {b['edge']:.0f} · Liquidez {b['liquidity']:.0f} · "
-            f"Confianza {b['confidence']:.0f} · Ejecución {b['execution']:.0f}"
-            + (f" · -{b['penalty']:.0f} penal." if b["penalty"] else "")
-            + ")"
-        )
-
-    if signal.get("trade_plan"):
-        tp = signal["trade_plan"]
-        entry, target, stop = tp["entry"], tp["target"], tp["stop"]
-        target_pct = (target - entry) / entry * 100 if entry else 0
-        stop_pct = (entry - stop) / entry * 100 if entry else 0
-        rr = (target - entry) / (entry - stop) if (entry - stop) > 0 else None
-
-        lines.append("")
-        lines.append("🎯 Plan sugerido (podés vender antes, no hace falta esperar a que se resuelva):")
-        lines.append(f"   💰 Entrada: ${entry:.3f}")
-        lines.append(f"   📈 Vender con ganancia en: ${target:.3f} (+{target_pct:.1f}%)")
-        lines.append(f"   📉 Salir con pérdida en: ${stop:.3f} (-{stop_pct:.1f}%)")
-        if rr is not None:
-            lines.append(f"   📊 Riesgo/Beneficio: {rr:.1f}x")
-
-    lines.append("")
-    lines.append(f"💧 Liquidez: ${m['liquidity']:,.0f} | Volumen 24h: ${m['volume_24h']:,.0f}")
-    if m.get("days_to_resolution") is not None:
-        lines.append(
-            f"📅 El mercado cierra en {format_days(m['days_to_resolution'])} "
-            f"(fecha límite de Polymarket para resolverlo, no cuándo termina el partido/evento)"
-        )
-
-    if signal.get("reasons"):
-        lines.append("")
-        lines.append("🔍 Por qué salió esta señal:")
-        for r in signal["reasons"]:
-            lines.append(f"  • {r}")
-
-    lines.append("")
+    tp = signal.get("trade_plan")
+    if tp and price:
+        lines.append(f"✅ Vende si sube a {cents(tp['target'])}  ·  🛑 si baja a {cents(tp['stop'])}")
+    days = m.get("days_to_resolution")
+    close = f"Cierra en {format_days(days)} · " if days is not None else ""
+    lines.append(f"{close}Confianza {signal['confidence']} de 5")
     if m.get("url"):
-        link_text = "Ver en Polymarket"
-        lines.append(f"🔗 [{link_text}]({m['url']})" if markdown else m["url"])
+        lines.append(f"[Abrir mercado]({m['url']})" if markdown else m["url"])
 
-    lines.append("")
-    lines.append("_⚠️ MODO LECTURA — No se ejecutó ninguna operación real._" if markdown else "⚠️ MODO LECTURA — No se ejecutó ninguna operación real.")
+    emoji, headline = ("🟢", "Nueva apuesta") if filled else ("🔎", "Señal")
+    return message(emoji, headline, "Polymarket", *lines, bold=markdown)
 
-    return "\n".join(lines)
 
 def run_polymarket_cycle(config, client, notifier, state_store, db=None, top_n=None):
     """Ejecuta un ciclo de análisis de mercados de Polymarket (modo local/VPS)."""
@@ -265,8 +213,7 @@ def run_polymarket_cycle(config, client, notifier, state_store, db=None, top_n=N
                 continue
             signal = verified
 
-        memo_telegram = build_polymarket_memo(signal, markdown=True)
-        notifier.send_message(memo_telegram)
+        exec_result = None  # el mensaje sale una sola vez, ya con el resultado de la compra
         state_store.record_notified(signal["market"]["condition_id"], signal["direction"], signal["score"])
 
         if signal.get("trade_plan"):
@@ -317,20 +264,10 @@ def run_polymarket_cycle(config, client, notifier, state_store, db=None, top_n=N
                         shares = exec_result.get("shares")
                         fill_price = exec_result.get("fill_price")
                         execution_mode = exec_result.get("mode")
-                        if notifier.enabled and is_paper:
-                            fee = exec_result.get("fee_usd") or 0
-                            notifier.send_message(
-                                f"📄 *PAPER FILL* — {signal['direction']}\n"
-                                f"{signal['market']['question'][:80]}\n"
-                                f"Fill `${fill_price:.3f}` · {shares} shares · stake `${stake_dollars:.2f}`\n"
-                                f"Fee entrada ≈ `${fee:.4f}` · target `${tp['target']:.3f}` · stop `${tp['stop']:.3f}`"
-                            )
                     else:
                         log.info(f"Ejecución no filled: {exec_result.get('status')} — {exec_result.get('reason')}")
-                        if notifier.enabled and exec_result.get("status") == "rejected":
-                            notifier.send_message(
-                                f"⚠️ Señal NO ejecutada ({exec_result.get('mode', '?')}): {exec_result.get('reason', '')[:120]}"
-                            )
+
+            notifier.send_message(build_polymarket_memo(signal, markdown=True, execution=exec_result))
 
             db.record_polymarket_signal(
                 condition_id, signal["market"]["question"], signal["direction"], token_id,
@@ -344,6 +281,8 @@ def run_polymarket_cycle(config, client, notifier, state_store, db=None, top_n=N
                 fill_price=fill_price,
                 execution_mode=execution_mode,
             )
+        else:
+            notifier.send_message(build_polymarket_memo(signal, markdown=True))
 
         time.sleep(0.5)
     
@@ -546,8 +485,7 @@ def run_polymarket_cycle_serverless(config, client, notifier, db, state_store,
                 continue
             signal = verified
 
-        memo_telegram = build_polymarket_memo(signal, markdown=True)
-        notifier.send_message(memo_telegram)
+        exec_result = None  # el mensaje sale una sola vez, ya con el resultado de la compra
         state_store.record_notified(signal["market"]["condition_id"], signal["direction"], signal["score"])
 
         if db is not None and signal.get("trade_plan") and token_id:
@@ -574,16 +512,10 @@ def run_polymarket_cycle_serverless(config, client, notifier, db, state_store,
                     shares = exec_result.get("shares")
                     fill_price = exec_result.get("fill_price")
                     execution_mode = exec_result.get("mode")
-                    if notifier.enabled and is_paper:
-                        fee = exec_result.get("fee_usd") or 0
-                        notifier.send_message(
-                            f"📄 *PAPER FILL* — {signal['direction']}\n"
-                            f"{signal['market']['question'][:80]}\n"
-                            f"Fill `${fill_price:.3f}` · {shares} shares · stake `${stake_dollars:.2f}`\n"
-                            f"Fee entrada ≈ `${fee:.4f}` · target `${tp['target']:.3f}` · stop `${tp['stop']:.3f}`"
-                        )
                 else:
                     log.info(f"Ejecución no filled: {exec_result.get('status')} — {exec_result.get('reason')}")
+
+            notifier.send_message(build_polymarket_memo(signal, markdown=True, execution=exec_result))
 
             db.record_polymarket_signal(
                 condition_id, signal["market"]["question"], signal["direction"], token_id,
@@ -597,6 +529,8 @@ def run_polymarket_cycle_serverless(config, client, notifier, db, state_store,
                 fill_price=fill_price,
                 execution_mode=execution_mode,
             )
+        else:
+            notifier.send_message(build_polymarket_memo(signal, markdown=True))
         sent += 1
 
     return {

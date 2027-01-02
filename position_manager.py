@@ -5,6 +5,7 @@ Se ejecuta al inicio de cada ciclo para proteger ganancias en operaciones activa
 import logging
 
 from format_utils import format_money, direction_label
+from telegram_format import balance_of, message, result as tg_result
 
 log = logging.getLogger("position_manager")
 
@@ -148,11 +149,11 @@ class PositionManager:
                     # qué implica el cambio — se agrega la frase en criollo
                     # y se usa format_money() (decimales adaptados a la
                     # magnitud del precio) en vez de 6 decimales fijos.
-                    self.notifier.send_message(
-                        f"🛡️ *Trailing Stop Actualizado* — {symbol} {direction_label(direction)}\n"
-                        f"Nuevo stop: {format_money(new_stop)} — esto protege más ganancia "
-                        f"si el precio sigue moviéndose a favor."
-                    )
+                    self.notifier.send_message(message(
+                        "🛡️", "Stop movido", "Cripto",
+                        f"{symbol} {direction_label(direction)}: ahora en {format_money(new_stop)}",
+                        "Protege más ganancia. No tienes que hacer nada.",
+                    ))
                     current_stop = new_stop
 
                 # NUEVO: detectar si el precio ya cruzó el stop o el target.
@@ -231,25 +232,14 @@ class PositionManager:
                     # veces lo que arriesgaste" no dice cuánto fue eso en
                     # plata real. También se dice si cerró por target o por
                     # stop (antes solo se sabía mirando los logs).
-                    pnl_txt = f" (${pnl_dollars:+.2f})" if pnl_dollars is not None else ""
-                    outcome_txt = "tocó el target" if outcome == "target" else "tocó el stop"
-                    if r_multiple is None:
-                        emoji, result_label, r_text = "🛑" if outcome == "stop" else "✅", "Resultado sin calcular", ""
-                    elif r_multiple > 0.001:
-                        emoji, result_label = "✅", "ganancia"
-                        r_text = f" — Ganaste {r_multiple:.1f} veces lo que arriesgaste{pnl_txt}"
-                    elif r_multiple < -0.001:
-                        emoji, result_label = "🛑", "pérdida"
-                        r_text = f" — Perdiste {abs(r_multiple):.1f} veces lo que arriesgaste{pnl_txt}"
-                    else:
-                        emoji, result_label = "⚪", "empate (breakeven)"
-                        r_text = " — no ganaste ni perdiste: se cerró justo en el precio de entrada"
                     log.info(f"[CIERRE] {symbol} {direction}: {outcome} @ {exit_price:.6f} ({r_multiple})")
-                    self.notifier.send_message(
-                        f"{emoji} *Posición cerrada* — {symbol} {direction_label(direction)} ({outcome_txt})\n"
-                        f"Resultado: {result_label}{r_text}\n"
-                        f"Precio de salida: {format_money(exit_price)}"
-                    )
+                    level = "llegó al objetivo" if outcome == "target" else "tocó el stop"
+                    self.notifier.send_message(tg_result(
+                        pnl_dollars, "Cripto",
+                        f"{symbol} {direction_label(direction)} — {level}",
+                        f"Salida en {format_money(exit_price)}",
+                        balance=balance_of(self.db, "crypto"),
+                    ))
 
             except Exception as e:
                 log.warning(f"Error gestionando posición {symbol}: {e}")

@@ -687,3 +687,46 @@ export function WindowSelect({ byWindow, value, onChange }) {
     </div>
   );
 }
+
+// Análisis secundario plegado. Solo se monta al abrirlo.
+export function More({ title = "Ver análisis detallado", children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="more" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{title}</summary>
+      {open && children}
+    </details>
+  );
+}
+
+// Lista compacta de operaciones: qué, a qué precio y cuánto dinero, en dos líneas.
+const tradeMoney = (v) => `${v > 0.004 ? "+" : v < -0.004 ? "−" : ""}$${Math.abs(v).toFixed(2)}`;
+export function TradeList({ items, empty, page = 8 }) {
+  const [shown, setShown] = useState(page);
+  if (!items || !items.length) return <p className="empty">{empty}</p>;
+  return (
+    <>
+      <ul className="trades">
+        {items.slice(0, shown).map((t) => {
+          const pnl = t.pnl === null || t.pnl === undefined || t.pnl === "" ? null : Number(t.pnl);
+          return (
+            <li key={t.key}>
+              <span className="trade-what">
+                <span>{t.title}</span>
+                <small>{[t.detail, t.when ? formatDateTime(parseTs(t.when)) : null].filter(Boolean).join(", ")}</small>
+              </span>
+              <strong className={pnl > 0.004 ? "ok" : pnl < -0.004 ? "fail" : ""}>
+                {pnl === null ? t.note || "" : tradeMoney(pnl)}
+              </strong>
+            </li>
+          );
+        })}
+      </ul>
+      {items.length > shown && (
+        <div className="table-more">
+          <button type="button" className="ghost-btn" onClick={() => setShown(shown + page)}>Ver más ({items.length - shown})</button>
+        </div>
+      )}
+    </>
+  );
+}

@@ -6,6 +6,7 @@ import time
 
 from format_utils import format_money, direction_label
 
+from telegram_format import message
 log = logging.getLogger("risk_manager")
 
 
@@ -235,25 +236,13 @@ def format_blocked_message(symbol, signal, failed_checks):
     respuesta, cuando en realidad es puramente informativo -- el bot ya
     decidió no operar).
     """
-    stars = "★" * signal.get("confidence", 0)
-    price_str = format_money(signal.get("price"))
-    control_word = "control" if len(failed_checks) == 1 else "controles"
-    lines = [
-        f"\u26D4 *{symbol} bloqueado por riesgo*",
-        "",
-        # AUDITORÍA (06/09/2026): se agrega esta frase en criollo antes de
-        # la lista de checks — antes iba directo a la lista técnica y no
-        # quedaba explícito que la conclusión es "el bot vio la señal pero
-        # NO va a operar esto".
-        "El bot detectó esta señal pero decidió no operarla:",
-        f"{signal.get('type', '—')} · {direction_label(signal.get('direction'))} · Confianza {stars or '—'} · Precio {price_str}",
-        "",
-        f"No pasó {'este' if len(failed_checks) == 1 else 'estos'} {control_word} de seguridad:",
-    ]
-    lines.extend(f"\u2715 {c.get('fail_reason') or c['label']}" for c in failed_checks)
-    lines.append("")
-    lines.append("_No hace falta que hagas nada — es solo informativo._")
-    return "\n".join(lines)
+    return message(
+        "⛔", f"No se operó {symbol}", "Cripto",
+        f"{direction_label(signal.get('direction'))} a {format_money(signal.get('price'))}",
+        "Motivo:" if len(failed_checks) == 1 else "Motivos:",
+        *[f"✕ {c.get('fail_reason') or c['label']}" for c in failed_checks],
+        "No tienes que hacer nada.",
+    )
 
 
 class RiskManager:

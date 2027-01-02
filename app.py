@@ -37,6 +37,7 @@ from exchange_client import ExchangeClient
 from signal_engine import compute_indicator_snapshot, generate_signal, evaluate_crypto_setup
 from risk_manager import RiskManager, format_blocked_message, module_drawdown_mult
 from trade_planner import compute_plan
+from telegram_format import message, money
 from telegram_notifier import TelegramNotifier
 from kalshi_client import KalshiClient, SpotFeed
 from kalshi_cycle import run_kalshi_cycle as _kalshi_cycle_impl, run_kalshi_resolve as _kalshi_resolve_impl
@@ -152,20 +153,12 @@ def _maybe_send_heartbeat(db, notifier, equity, dd_pct, snapshots):
         return
 
     hours_quiet = (now - last) / 3600 if last else None
-    lines = ["🤖 *Trader IA sigue activo*"]
-    if hours_quiet is not None:
-        lines.append(f"Sin novedades en las últimas {hours_quiet:.1f}h — todo corriendo normal.")
-    else:
-        lines.append("Primer heartbeat — todo corriendo normal.")
-    lines.append(f"Equity: ${equity:,.2f} | Drawdown: {dd_pct:.2f}%")
-    for symbol, snap in snapshots:
-        if not snap:
-            continue
-        lines.append(
-            f"{symbol}: ${snap.get('price', 0):,.4f} · RSI {snap.get('rsi', 0):.1f} "
-            f"· sesgo {snap.get('trend_bias', '—')}"
-        )
-    notifier.send_message("\n".join(lines))
+    quiet = f"Sin novedades hace {hours_quiet:.0f} h." if hours_quiet is not None else "Primer aviso."
+    notifier.send_message(message(
+        "🤖", "Todo en orden", "Cripto", quiet,
+        f"Saldo {money(equity)}" + (f" · {dd_pct:.1f}% bajo el máximo reciente" if dd_pct >= 0.05 else ""),
+        "No tienes que hacer nada.",
+    ))
     _touch_notification(db)
 
 
@@ -231,8 +224,9 @@ def _maybe_send_halt_reminder(db, notifier, reason):
     since = float(db.get_state("halt_ts", "0") or 0)
     dur = f" desde hace {(now - since) / 86400:.1f} días" if since else ""
     notifier.send_message(
-        f"⛔ *El bot sigue en HALT*{dur}.\nMotivo: {reason}\n"
-        "No opera ni abre posiciones hasta un reinicio manual (/api/reset_halt)."
+        message("⛔", f"Cripto sigue detenido{dur}", "Cripto",
+                f"Motivo: {reason}",
+                "No abrirá operaciones hasta que lo reinicies desde el panel.")
     )
     db.set_state("halt_reminder_ts", str(now))
     _touch_notification(db)
@@ -707,9 +701,10 @@ def run_cycle():
             btc_bias=best_signal.get("btc_bias"), btc_momentum=best_signal.get("btc_momentum"),
         )
         notifier.send_message(
-            f"\u2705 Orden ejecutada automáticamente en {best_symbol}: {order_detail.get('status')}\n"
-            f"Entrada ~{format_money(plan['entry'])} | Stop {format_money(plan['stop'])} | "
-            f"Objetivo {format_money(plan['target'])}"
+            message("✅", "Orden enviada", "Cripto",
+                    f"{best_symbol}: {order_detail.get('status')}",
+                    f"Entrada {format_money(plan['entry'])}",
+                    f"Objetivo {format_money(plan['target'])} · stop {format_money(plan['stop'])}")
         )
         if isinstance(order_detail, dict) and order_detail.get("stop_order_error"):
             notifier.send_message(
@@ -2210,9 +2205,10 @@ def handle_update(update):
         order_detail = executor.execute(symbol, plan)
         notifier.answer_callback(cq["id"], "Orden ejecutada")
         notifier.send_message(
-            f"\u2705 Orden ejecutada en {symbol}: {order_detail.get('status')}\n"
-            f"Entrada ~{format_money(plan['entry'])} | Stop {format_money(plan['stop'])} | "
-            f"Objetivo {format_money(plan['target'])}"
+            message("✅", "Orden enviada", "Cripto",
+                    f"{symbol}: {order_detail.get('status')}",
+                    f"Entrada {format_money(plan['entry'])}",
+                    f"Objetivo {format_money(plan['target'])} · stop {format_money(plan['stop'])}")
         )
 
         # NUEVO (16/09/2026): log_decision() se mueve antes de add_open_trade

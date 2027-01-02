@@ -10,6 +10,8 @@ hasta la resolución oficial. Sin scalping en tiempo real.
 import json
 import math
 
+from telegram_format import cents, message, money, result
+
 WINDOW_SEC = 900
 SQRT2 = math.sqrt(2.0)
 MODEL_VERSION = "btc15m-manual-v4"
@@ -455,37 +457,25 @@ def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
 
 def build_signal_message(c, cfg):
     stake = getattr(cfg, "BTC15M_STAKE_USD", 1.0)
-    tier = c.get("confidence_tier") or "?"
     manual = c.get("manual") or getattr(cfg, "BTC15M_MANUAL_MODE", False)
-    head = "MANUAL · Polymarket BTC 15m" if manual else "POLYMARKET BTC 15m (papel)"
-    lines = [
-        f"🪙 *{head}*",
-        "",
-        f"{'🟢' if tier == 'A' else '🟡' if tier == 'B' else '⚪'} *COMPRAR {c['side']}* · tier *{tier}*",
-        f"   Contrato: `{c['slug']}`",
-        f"   Prob: {c['my_prob']*100:.0f}%  ·  Ask: {c['market_price']*100:.0f}¢  ·  EV {c['ev_net']*100:+.1f}¢",
-        f"   Spot≈{c['spot']:,.0f}  ·  TWAP a superar {c['price_to_beat']:,.0f}",
-        f"   Quedan {c['remaining_s']/60:.1f} min · hold hasta resolución Chainlink",
-        "",
-        "Checklist manual:",
-        "  1) Abrir el link y verificar ask ≈ el de la señal",
-        "  2) Si el ask subió >3¢ o el lado se invirtió → no entrar",
-        "  3) Comprar al ask (taker) y mantener hasta el cierre del 15m",
-        "",
-        f"🔗 https://polymarket.com/event/{c['slug']}",
-    ]
-    return "\n".join(lines)
+    side = "sube (UP)" if c["side"] == "UP" else "baja (DOWN)"
+    eff = c.get("eff_price") or c["market_price"]
+    gain = stake * (1 - eff) / eff if eff else 0
+    return message(
+        "🟢", f"BTC {side}", "BTC 15m",
+        f"Compra {c['side']} a {cents(c['market_price'])} · quedan {c['remaining_s'] / 60:.0f} min",
+        f"Con {money(stake)}: ganas {money(gain)} o pierdes {money(stake)}",
+        f"Ahora {c['spot']:,.0f} · a superar {c['price_to_beat']:,.0f}",
+        f"No entres si ya cuesta más de {cents(c['market_price'] + 0.03)}." if manual else None,
+        f"[Abrir mercado](https://polymarket.com/event/{c['slug']})",
+    )
 
 
 def build_result_message(sig, outcome, new_equity=None):
-    won = outcome == "win"
+    stake = float(sig.get("stake_dollars") or 1.0)
     eff = sig.get("eff_price") or sig.get("market_price") or 0
-    ret = ((1 - eff) / eff * 100) if (won and eff > 0) else -100.0
-    lines = [
-        f"{'✅' if won else '🛑'} *BTC 15m resuelto* — {sig.get('side')} ({'ganó' if won else 'perdió'})",
-        f"   `{sig.get('slug')}`",
-        f"   Entrada: ${eff:.3f} → {'+'+format(ret,'.0f') if won else format(ret,'.0f')}%",
-    ]
-    if new_equity is not None:
-        lines.append(f"   Equity módulo btc15m: ${new_equity:,.2f}")
-    return "\n".join(lines)
+    if outcome == "win":
+        pnl = stake * (1 - eff) / eff if eff else None
+    else:
+        pnl = -stake if outcome == "loss" else None
+    return result(pnl, "BTC 15m", f"Apostaste a {sig.get('side')} a {cents(eff)}", balance=new_equity)

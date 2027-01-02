@@ -1,7 +1,8 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { DimensionTable, EquityCard, GLOSSARY, Glossary, PerformanceCard, PlainSummary, RowCarousel, RowField, WithIcons, directionLabel, formatDateTime, formatMoney, formatPnlDollars, parseTs } from "../shared";
+import { More, DimensionTable, EquityCard, GLOSSARY, Glossary, PerformanceCard, PlainSummary, RowCarousel, RowField, WithIcons, directionLabel, formatDateTime, formatMoney, formatPnlDollars, parseTs } from "../shared";
+import { TradeList } from "../shared";
 
 // NUEVO (01/01/2027): paper vs live — is_paper=0/"0"/false → live;
 // 1/"1"/true → paper; null/undefined → legacy (solo alerta).
@@ -148,48 +149,17 @@ function PolymarketCategoryTable({ byCategory, excludedCategories = [] }) {
 // una categoría ya excluida (ej. Clima, Política) aparecía acá igual,
 // aunque el indicador principal y la tabla por categoría ya la tuvieran
 // descartada. Mismo patrón de ocultar-con-toggle que PolymarketCategoryTable.
-function PolymarketOpenTable({ rows, excludedCategories = [] }) {
-  const [showExcluded, setShowExcluded] = useState(false);
-  const allRows = rows || [];
-  const visibleRows = showExcluded ? allRows : allRows.filter((r) => !excludedCategories.includes(r.category));
-  const hiddenCount = allRows.length - visibleRows.length;
-  return (
-    <>
-      {hiddenCount > 0 && (
-        <button className="link-toggle" onClick={() => setShowExcluded(true)}>
-          + mostrar {hiddenCount} señal{hiddenCount === 1 ? "" : "es"} de categoría{hiddenCount === 1 ? "" : "s"} excluida{hiddenCount === 1 ? "" : "s"}
-        </button>
-      )}
-      {showExcluded && hiddenCount === 0 && excludedCategories.length > 0 && (
-        <button className="link-toggle" onClick={() => setShowExcluded(false)}>
-          − ocultar categorías excluidas
-        </button>
-      )}
-      <RowCarousel
-        items={visibleRows}
-        keyExtractor={(r) => r.id}
-        emptyMessage="Sin señales de Polymarket abiertas ahora mismo."
-        renderFields={(r) => {
-          const isExcluded = excludedCategories.includes(r.category);
-          const badge = modeBadge(r);
-          return (
-            <>
-              <RowField label="Modo" value={<span className={badge.className}>{badge.text}</span>} />
-              <RowField label="Mercado" value={`${isExcluded ? "🚫 " : ""}${r.question?.length > 60 ? `${r.question.slice(0, 60)}…` : r.question}`} />
-              <RowField label="Dirección" value={directionLabel(r.direction)} />
-              <RowField label="Entrada" value={r.entry?.toFixed(3)} />
-              <RowField label="Target" value={r.target?.toFixed(3)} tone="ok" />
-              <RowField label="Stop" value={r.stop?.toFixed(3)} tone="fail" />
-              {r.stake_dollars != null && (
-                <RowField label="Stake" value={`$${Number(r.stake_dollars).toFixed(2)}`} />
-              )}
-              <RowField label="Enviada" value={formatDateTime(parseTs(r.ts_signaled))} />
-            </>
-          );
-        }}
-      />
-    </>
-  );
+const cents = (v) => (v === null || v === undefined ? "—" : `${Math.round(v * 100)}¢`);
+
+function PolymarketOpenTable({ rows }) {
+  const items = (rows || []).filter((r) => r.execution_mode !== "rejected").map((r) => ({
+    key: r.id,
+    title: r.question,
+    detail: `Compra ${cents(r.fill_price ?? r.entry)}, vende a ${cents(r.target)} o ${cents(r.stop)}`,
+    when: r.ts_signaled,
+    note: r.stake_dollars != null ? `$${Number(r.stake_dollars).toFixed(2)}` : "",
+  }));
+  return <TradeList items={items} empty="No hay apuestas abiertas." />;
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -203,105 +173,16 @@ function PolymarketOpenTable({ rows, excludedCategories = [] }) {
 // mostraba señales de categorías excluidas sin ningún filtro. Se agrega
 // el mismo toggle ocultar/mostrar en vez de un filtro silencioso, para
 // no esconder de golpe historial que alguien podría querer revisar.
-function PolymarketResolvedTable({ rows, excludedCategories = [] }) {
-  const [showExcluded, setShowExcluded] = useState(false);
-  if (!rows || rows.length === 0) {
-    return <p className="empty">Todavía no hay señales resueltas.</p>;
-  }
-  const visibleRows = showExcluded ? rows : rows.filter((r) => !excludedCategories.includes(r.category));
-  const hiddenCount = rows.length - visibleRows.length;
-  const toggle = hiddenCount > 0 ? (
-    <button className="link-toggle" onClick={() => setShowExcluded(true)}>
-      + mostrar {hiddenCount} señal{hiddenCount === 1 ? "" : "es"} de categoría{hiddenCount === 1 ? "" : "s"} excluida{hiddenCount === 1 ? "" : "s"}
-    </button>
-  ) : showExcluded && excludedCategories.length > 0 ? (
-    <button className="link-toggle" onClick={() => setShowExcluded(false)}>
-      − ocultar categorías excluidas
-    </button>
-  ) : null;
-  if (visibleRows.length === 0) {
-    return (
-      <>
-        {toggle}
-        <p className="empty">
-          {hiddenCount > 0
-            ? "Todas las señales resueltas están en categorías excluidas — tocá \"mostrar\" arriba para verlas."
-            : "Todavía no hay señales resueltas."}
-        </p>
-      </>
-    );
-  }
-
-  // Calcular métricas para cada fila
-  const enrichedRows = visibleRows.map((r) => {
-    const stopDistance = Math.abs(r.entry - r.stop);
-    // FIX (06/09/2026): sin el * direction -- mismo bug que en
-    // computePolymarketStats (route.js), ver comentario largo ahí. Sin
-    // este fix, una señal NO que efectivamente ganó (llegó a target)
-    // mostraba acá un "Retorno" en rojo/negativo contradiciendo la
-    // etiqueta "✅ GANÓ" de al lado.
-    const rMultiple = stopDistance > 0 && r.exit_price !== null
-      ? (r.exit_price - r.entry) / stopDistance
-      : null;
-    
-    const returnPct = r.entry > 0 && r.exit_price !== null
-      ? ((r.exit_price - r.entry) / r.entry) * 100
-      : null;
-    
-    const tsSignaled = r.ts_signaled ? parseTs(r.ts_signaled) : null;
-    const tsResolved = r.ts_resolved ? parseTs(r.ts_resolved) : null;
-    const timeToResolve = tsSignaled && tsResolved
-      ? (tsResolved.getTime() - tsSignaled.getTime()) / (1000 * 60 * 60) // horas
-      : null;
-    
-    return { ...r, rMultiple, returnPct, timeToResolve };
-  });
-
-  return (
-    <>
-      {toggle}
-      <RowCarousel
-      items={enrichedRows}
-      keyExtractor={(r) => r.id}
-      emptyMessage="Todavía no hay señales resueltas."
-      renderFields={(r) => {
-        const isWin = r.outcome === "target";
-        const isExcluded = excludedCategories.includes(r.category);
-        const rTone = r.rMultiple !== null ? (r.rMultiple >= 0 ? "ok" : "fail") : "";
-        const retTone = r.returnPct !== null ? (r.returnPct >= 0 ? "ok" : "fail") : "";
-        const badge = modeBadge(r);
-        return (
-          <>
-            <RowField label="Modo" value={<span className={badge.className}>{badge.text}</span>} />
-            <RowField label="Mercado" value={`${isExcluded ? "🚫 " : ""}${r.question?.length > 60 ? `${r.question.slice(0, 60)}…` : r.question}`} />
-            <RowField label="Dirección" value={directionLabel(r.direction)} />
-            <RowField label="Entrada" value={r.entry?.toFixed(3)} />
-            <RowField label="Salida" value={r.exit_price?.toFixed(3)} />
-            <RowField label="R-Múltiple" tone={rTone}
-              value={r.rMultiple !== null ? `${r.rMultiple >= 0 ? "+" : ""}${r.rMultiple.toFixed(2)}R` : "—"} />
-            <RowField label="Retorno" tone={retTone}
-              value={r.returnPct !== null ? `${r.returnPct >= 0 ? "+" : ""}${r.returnPct.toFixed(1)}%` : "—"} />
-            <RowField label="P&L real" tone={r.pnl_dollars > 0 ? "ok" : r.pnl_dollars < 0 ? "fail" : ""}
-              value={
-                r.pnl_dollars !== null && r.pnl_dollars !== undefined
-                  ? `${formatPnlDollars(r.pnl_dollars)}${r.stake_dollars ? ` (apostado ${formatMoney(r.stake_dollars)})` : ""}`
-                  : "—"
-              } />
-            <RowField label="Tiempo"
-              value={r.timeToResolve !== null
-                ? (r.timeToResolve < 24 ? `${r.timeToResolve.toFixed(1)}h` : `${(r.timeToResolve / 24).toFixed(1)}d`)
-                : "—"} />
-            <RowField label="Resultado" tone={isWin ? "ok" : "fail"} value={
-              <span className={isWin ? "result-badge result-win" : "result-badge result-loss"}>
-                <WithIcons text={isWin ? "✅ GANADA" : "❌ PERDIDA"} />
-              </span>
-            } />
-          </>
-        );
-      }}
-      />
-    </>
-  );
+function PolymarketResolvedTable({ rows }) {
+  const items = (rows || []).map((r) => ({
+    key: r.id,
+    title: r.question,
+    detail: `Compra ${cents(r.entry)}, salida ${cents(r.exit_price)}`,
+    when: r.ts_resolved,
+    pnl: r.execution_mode === "rejected" ? null : r.pnl_dollars,
+    note: r.execution_mode === "rejected" ? "no comprada" : "",
+  }));
+  return <TradeList items={items} empty="Todavía no hay apuestas cerradas." />;
 }
 
 // AUDITORÍA (27/09/2026, pedido del usuario): antes esta tarjeta mostraba
@@ -373,6 +254,34 @@ export default function PolymarketTab({ data }) {
           en las tarjetas de abajo. Ahora sigue la ventana elegida. */}
       <PlainSummary halted={false} stats={filteredStats} label={`Polymarket · ${modeLabel}`}
         windowLabel={selected?.label} />
+      <PerformanceCard title={`Rendimiento — ${modeLabel}${selected?.label ? ` · ${selected.label}` : ""}`}
+        subtitle="Retorno de entrada a salida (target o stop). Expectancy en R-múltiplos sobre el riesgo inicial."
+        emptyMessage="Sin señales resueltas todavía en este filtro — las métricas aparecen cuando el motor encuentre y cierre alguna."
+        statCards={buildPolymarketStatCards(filteredStats)} />
+      {modeFilter === "live" && !hasLiveData ? (
+        <div className="card">
+          <h2>Equity — Live</h2>
+          <p className="empty">Todavía no hay equity live. La serie actual del módulo es de paper/simulación; se separará cuando haya operaciones reales.</p>
+        </div>
+      ) : (
+        <EquityCard
+          title={modeFilter === "live" ? "Equity — Polymarket (serie actual)" : "Equity — Polymarket"}
+          subtitle={modeFilter === "live"
+            ? "Aún no hay serie de equity solo-live; esto es la curva histórica del módulo (mayoría paper)."
+            : "Evolución del capital simulado del módulo."}
+          points={modeFilter === "live" ? [] : data.equity_polymarket}
+        />
+      )}
+      <div className="card">
+        <h2>Señales abiertas ({openFiltered.length}{modeFilter !== "all" ? ` · ${modeLabel}` : ""})</h2>
+        <p className="card-subtitle">Mercados de predicción que el bot encontró y todavía no se resolvieron.</p>
+        <PolymarketOpenTable rows={openFiltered} excludedCategories={excluded} />
+      </div>
+      <div className="card">
+        <h2>Historial reciente {modeFilter !== "all" ? `(${modeLabel})` : ""}</h2>
+        <PolymarketResolvedTable rows={resolvedFiltered} excludedCategories={excluded} />
+      </div>
+      <More title="Filtros y análisis detallado">
       <div className="version-select-row version-select-row-multi">
         <label className="version-select-label">
           Modo
@@ -415,10 +324,6 @@ export default function PolymarketTab({ data }) {
           <>Viendo paper + live juntos. Cada fila tiene badge de modo.</>
         )}
       </p>
-      <PerformanceCard title={`Rendimiento — ${modeLabel}${selected?.label ? ` · ${selected.label}` : ""}`}
-        subtitle="Retorno de entrada a salida (target o stop). Expectancy en R-múltiplos sobre el riesgo inicial."
-        emptyMessage="Sin señales resueltas todavía en este filtro — las métricas aparecen cuando el motor encuentre y cierre alguna."
-        statCards={buildPolymarketStatCards(filteredStats)} />
       {excluded.length > 0 && modeFilter === "all" && (
         <p className="page-note">
           Excluidas del indicador de arriba por bajo desempeño: {excluded.join(", ")}.{" "}
@@ -449,30 +354,8 @@ export default function PolymarketTab({ data }) {
             ? "Sin señales live resueltas con confianza registrada."
             : "Todavía no hay señales resueltas con confianza registrada para desglosar."} />
       </div>
-      {modeFilter === "live" && !hasLiveData ? (
-        <div className="card">
-          <h2>Equity — Live</h2>
-          <p className="empty">Todavía no hay equity live. La serie actual del módulo es de paper/simulación; se separará cuando haya operaciones reales.</p>
-        </div>
-      ) : (
-        <EquityCard
-          title={modeFilter === "live" ? "Equity — Polymarket (serie actual)" : "Equity — Polymarket"}
-          subtitle={modeFilter === "live"
-            ? "Aún no hay serie de equity solo-live; esto es la curva histórica del módulo (mayoría paper)."
-            : "Evolución del capital simulado del módulo."}
-          points={modeFilter === "live" ? [] : data.equity_polymarket}
-        />
-      )}
-      <div className="card">
-        <h2>Señales abiertas ({openFiltered.length}{modeFilter !== "all" ? ` · ${modeLabel}` : ""})</h2>
-        <p className="card-subtitle">Mercados de predicción que el bot encontró y todavía no se resolvieron.</p>
-        <PolymarketOpenTable rows={openFiltered} excludedCategories={excluded} />
-      </div>
-      <div className="card">
-        <h2>Historial reciente {modeFilter !== "all" ? `(${modeLabel})` : ""}</h2>
-        <PolymarketResolvedTable rows={resolvedFiltered} excludedCategories={excluded} />
-      </div>
       <Glossary />
+      </More>
     </>
   );
 }

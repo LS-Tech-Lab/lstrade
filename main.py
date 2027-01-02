@@ -12,6 +12,7 @@ from signal_engine import generate_signal
 from risk_manager import RiskManager, format_blocked_message
 from trade_planner import compute_plan
 from executor import Executor
+from telegram_format import message
 from telegram_notifier import TelegramNotifier
 from position_manager import PositionManager  # NUEVO
 from format_utils import build_crypto_memo, format_money
@@ -180,9 +181,10 @@ def run_cycle(config, db, exchange_client, risk_manager, executor, notifier, pos
         order_detail = executor.execute(best_symbol, plan)
         log.info(f"Resultado de la orden: {order_detail}")
         notifier.send_message(
-            f"✅ Orden ejecutada en {best_symbol}: {order_detail.get('status')}\n"
-            f"Entrada ~{format_money(plan['entry'])} | Stop {format_money(plan['stop'])} | "
-            f"Objetivo {format_money(plan['target'])}"
+            message("✅", "Orden enviada", "Cripto",
+                    f"{best_symbol}: {order_detail.get('status')}",
+                    f"Entrada {format_money(plan['entry'])}",
+                    f"Objetivo {format_money(plan['target'])} · stop {format_money(plan['stop'])}")
         )
 
         # NUEVO: executor.execute() ahora coloca el stop-loss real en el
