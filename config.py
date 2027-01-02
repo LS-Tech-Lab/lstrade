@@ -608,7 +608,8 @@ class Config:
     # peak_equity_window() en supabase_db.py/db.py. route.js tiene el mismo
     # mapa (EQUITY_RESET_TS_BY_MODULE): actualizar ambos en cada reset.
     EQUITY_RESET_TS_BY_MODULE = {
-        "polymarket": "2026-09-28T03:14:35.781081+00:00",
+        # 02/01/2027: reset a $20 (saldo inflado por señales antiguas sin límite de liquidez).
+        "polymarket": "2027-01-02T12:17:18.588438+00:00",
         # 03/10/2026: reset propio de cripto a $20 tras el freno por drawdown 15%.
         "crypto": "2026-10-03T13:21:32.801784+00:00",
     }

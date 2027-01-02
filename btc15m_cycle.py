@@ -148,6 +148,7 @@ def run_btc15m_cycle(config, db, client, spot, notifier=None, now=None):
     if not contract:
         return {"status": "error", "detail": "contrato no encontrado en Gamma"}
     if not contract.get("price_to_beat"):
+        _bump_skip(db, "sin_price_to_beat")
         return {"status": "skip", "reason": "sin price_to_beat (TWAP inicio aún no publicado)"}
 
     books = {
