@@ -20,32 +20,68 @@ log = logging.getLogger(__name__)
 BASE = "https://api.binance.com"
 
 
+def _clean_cred(v: str) -> str:
+    """Quita espacios, saltos y comillas que suelen pegarse al copiar en Vercel."""
+    s = (v or "").strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+        s = s[1:-1].strip()
+    return "".join(s.split())  # sin whitespace interno accidental
+
+
 class BinancePredictionClient:
     def __init__(self, config=None, session=None):
-        self.api_key = (getattr(config, "BINANCE_API_KEY", None) or "").strip()
-        self.api_secret = (getattr(config, "BINANCE_API_SECRET", None) or "").strip()
+        self.base = (getattr(config, "BINANCE_API_BASE", None) or BASE).rstrip("/")
+        self.api_key = _clean_cred(getattr(config, "BINANCE_API_KEY", None) or "")
+        self.api_secret = _clean_cred(getattr(config, "BINANCE_API_SECRET", None) or "")
         self.session = session or requests.Session()
         self.session.headers.update({
             "Accept": "application/json",
-            "User-Agent": "lstrade-binance-prediction/1.0",
+            "User-Agent": "lstrade-binance-prediction/1.1",
         })
         if self.api_key:
             self.session.headers["X-MBX-APIKEY"] = self.api_key
+        self._time_offset_ms = 0  # serverTime - localTime
+        self._time_synced = False
 
     @property
     def configured(self) -> bool:
         return bool(self.api_key and self.api_secret)
 
-    def _signed_query(self, params: Optional[dict] = None) -> str:
-        """Arma querystring firmada exactamente como la enviamos (evita -1022).
+    def diagnostics(self) -> dict:
+        """Info segura (sin secretos) para depurar -1022 en el cron."""
+        return {
+            "key_len": len(self.api_key),
+            "secret_len": len(self.api_secret),
+            "key_prefix": self.api_key[:4] + "…" if len(self.api_key) >= 4 else None,
+            "time_offset_ms": self._time_offset_ms,
+            "base": self.base,
+        }
 
-        Binance HMAC-SHA256 sobre totalParams = query string sin `signature`.
-        Claves ordenadas; valores como str; urlencode estándar.
-        """
-        p = {k: str(v) for k, v in dict(params or {}).items()}
-        p["timestamp"] = str(int(time.time() * 1000))
-        p.setdefault("recvWindow", "15000")
-        # Orden alfabético estable (requisito de facto para no divergir del wire)
+    def sync_time(self) -> int:
+        """Alinea timestamp con /api/v3/time (mitiga -1021/-1022 por reloj)."""
+        try:
+            resp = self.session.get(f"{self.base}/api/v3/time", timeout=8)
+            resp.raise_for_status()
+            server = int(resp.json()["serverTime"])
+            local = int(time.time() * 1000)
+            self._time_offset_ms = server - local
+            self._time_synced = True
+            log.info("Binance time offset=%sms", self._time_offset_ms)
+            return self._time_offset_ms
+        except Exception as e:
+            log.warning("sync_time falló: %s", e)
+            return self._time_offset_ms
+
+    def _timestamp_ms(self) -> int:
+        if not self._time_synced:
+            self.sync_time()
+        return int(time.time() * 1000) + int(self._time_offset_ms)
+
+    def _signed_query(self, params: Optional[dict] = None) -> str:
+        """HMAC-SHA256 sobre query string exacta (sin signature), keys ordenadas."""
+        p = {str(k): str(v) for k, v in dict(params or {}).items()}
+        p["timestamp"] = str(self._timestamp_ms())
+        p.setdefault("recvWindow", "60000")
         query = urlencode(sorted(p.items()))
         sig = hmac.new(
             self.api_secret.encode("utf-8"),
@@ -57,17 +93,32 @@ class BinancePredictionClient:
     def _get(self, path: str, params: Optional[dict] = None) -> Any:
         if not self.configured:
             raise RuntimeError("BINANCE_API_KEY / BINANCE_API_SECRET no configurados")
-        # Enviar URL ya firmada: requests.params re-encodearía y rompería la firma.
-        url = f"{BASE}{path}?{self._signed_query(params)}"
-        resp = self.session.get(url, timeout=12)
+        url = f"{self.base}{path}?{self._signed_query(params)}"
+        resp = self.session.get(url, timeout=15)
         if resp.status_code >= 400:
             body = (resp.text or "")[:400]
             log.warning("Binance prediction GET %s → %s %s", path, resp.status_code, body)
+            # Reintento una vez si parece reloj desfasado
+            if resp.status_code == 400 and ("-1021" in body or "-1022" in body) and not getattr(self, "_retried_time", False):
+                self._retried_time = True
+                self.sync_time()
+                url2 = f"{self.base}{path}?{self._signed_query(params)}"
+                resp2 = self.session.get(url2, timeout=15)
+                if resp2.status_code < 400:
+                    return resp2.json()
+                body = (resp2.text or "")[:400]
+                resp = resp2
             raise requests.HTTPError(
                 f"{resp.status_code} Client Error: {body} for url: {path}",
                 response=resp,
             )
         return resp.json()
+
+    def ping_signed(self) -> dict:
+        """Prueba de firma con endpoint liviano (category list)."""
+        self.sync_time()
+        data = self._get("/sapi/v1/w3w/wallet/prediction/category/list")
+        return {"ok": True, "diagnostics": self.diagnostics(), "sample": str(data)[:120]}
 
     def list_markets(
         self,

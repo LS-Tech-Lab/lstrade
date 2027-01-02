@@ -256,7 +256,12 @@ def run_binance15m_cycle(config, db, spot, notifier=None, client=None, now=None)
         return {
             "status": "error",
             "detail": "Faltan BINANCE_API_KEY / BINANCE_API_SECRET (requeridos para market list)",
+            "diagnostics": client.diagnostics(),
         }
+    try:
+        client.sync_time()
+    except Exception:
+        pass
 
     open_sigs = []
     try:
@@ -282,15 +287,33 @@ def run_binance15m_cycle(config, db, spot, notifier=None, client=None, now=None)
 
     # Descubrir mercado BTC 15m
     topics = []
-    try:
-        topics = client.search_markets("BTC 15m", limit=30) or []
-        if not topics:
-            topics = client.search_markets("BTC up down 15", limit=30) or []
-        if not topics:
+    errors = []
+    for q in ("BTC 15m", "BTC up or down 15", "BTCUSDT 15"):
+        try:
+            found = client.search_markets(q, limit=30) or []
+            if found:
+                topics = found
+                break
+        except Exception as e:
+            errors.append(f"search[{q}]: {e}")
+            log.warning("search %s: %s", q, e)
+    if not topics:
+        try:
             topics = client.list_markets(limit=50) or []
-    except Exception as e:
-        log.warning("list/search markets: %s", e)
-        return {"status": "error", "detail": f"Binance market list falló: {e}"}
+        except Exception as e:
+            errors.append(f"list: {e}")
+            log.warning("list markets: %s", e)
+            return {
+                "status": "error",
+                "detail": f"Binance market list/search falló: {errors[-1] if errors else e}",
+                "attempts": errors[-3:],
+                "diagnostics": client.diagnostics(),
+                "hint": (
+                    "Si code=-1022: BINANCE_API_SECRET debe ser el secret HMAC de esa misma API key "
+                    "(sin comillas). Key tipo Ed25519/RSA no sirve con este cliente. "
+                    "Creá una key Enable Reading; para probar, sin restricción de IP."
+                ),
+            }
 
     topic = pick_active_btc_15m(topics, int(t * 1000))
     if not topic:
