@@ -36,30 +36,35 @@ class BinancePredictionClient:
     def configured(self) -> bool:
         return bool(self.api_key and self.api_secret)
 
-    def _sign(self, params: dict) -> dict:
-        params = dict(params)
-        params["timestamp"] = int(time.time() * 1000)
-        params.setdefault("recvWindow", 15000)
-        query = urlencode(params, doseq=True)
+    def _signed_query(self, params: Optional[dict] = None) -> str:
+        """Arma querystring firmada exactamente como la enviamos (evita -1022).
+
+        Binance HMAC-SHA256 sobre totalParams = query string sin `signature`.
+        Claves ordenadas; valores como str; urlencode estándar.
+        """
+        p = {k: str(v) for k, v in dict(params or {}).items()}
+        p["timestamp"] = str(int(time.time() * 1000))
+        p.setdefault("recvWindow", "15000")
+        # Orden alfabético estable (requisito de facto para no divergir del wire)
+        query = urlencode(sorted(p.items()))
         sig = hmac.new(
             self.api_secret.encode("utf-8"),
             query.encode("utf-8"),
             hashlib.sha256,
         ).hexdigest()
-        params["signature"] = sig
-        return params
+        return f"{query}&signature={sig}"
 
     def _get(self, path: str, params: Optional[dict] = None) -> Any:
         if not self.configured:
             raise RuntimeError("BINANCE_API_KEY / BINANCE_API_SECRET no configurados")
-        params = self._sign(params or {})
-        url = f"{BASE}{path}"
-        resp = self.session.get(url, params=params, timeout=12)
+        # Enviar URL ya firmada: requests.params re-encodearía y rompería la firma.
+        url = f"{BASE}{path}?{self._signed_query(params)}"
+        resp = self.session.get(url, timeout=12)
         if resp.status_code >= 400:
             body = (resp.text or "")[:400]
             log.warning("Binance prediction GET %s → %s %s", path, resp.status_code, body)
             raise requests.HTTPError(
-                f"{resp.status_code} Client Error: {body} for url: {resp.url}",
+                f"{resp.status_code} Client Error: {body} for url: {path}",
                 response=resp,
             )
         return resp.json()
