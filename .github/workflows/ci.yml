@@ -26,7 +26,7 @@ jobs:
       - name: Tests de snapshots resilientes, halt y retención (sin red)
         run: |
           pip install pytest
-          python -m pytest -q test_snapshot_resilience.py test_audit_changes_crypto.py test_audit_changes_polymarket.py test_btc15m.py test_crypto_signal_v2.py test_kalshi.py test_polymarket_fees.py test_audit_fixes_0102.py
+          python -m pytest -q test_snapshot_resilience.py test_audit_changes_crypto.py test_audit_changes_polymarket.py test_btc15m.py test_crypto_signal_v2.py test_kalshi.py test_polymarket_fees.py test_audit_fixes_0102.py test_mejoras.py
           node --test dashboard/test/*.mjs
 
       - name: Test de lógica con datos sintéticos (sin red)
