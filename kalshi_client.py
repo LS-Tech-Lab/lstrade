@@ -109,38 +109,74 @@ class KalshiClient:
 class SpotFeed:
     """Precio spot y velas de 1 min de BTC/ETH en USD.
 
-    Kalshi liquida contra el índice CF Benchmarks (BRTI/ETHUSD_RTI), un promedio de
-    varios exchanges USD; Coinbase (BTC-USD/ETH-USD) es un proxy cercano. Kraken es
-    el respaldo. Ambas APIs son públicas.
+    Kalshi liquida contra el índice CF Benchmarks (BRTI/ETHUSD_RTI); Coinbase es un
+    proxy cercano. En Vercel (IPs de cloud) Coinbase/Kraken/OKX a veces fallan o
+    devuelven datos viejos — se prueban varias fuentes en orden hasta obtener
+    velas frescas.
     """
     COINBASE = "https://api.exchange.coinbase.com"
     KRAKEN = "https://api.kraken.com"
     OKX = "https://www.okx.com"
+    BITSTAMP = "https://www.bitstamp.net/api/v2"
+    BYBIT = "https://api.bybit.com"
+    BINANCE_US = "https://api.binance.us"
     PAIRS = {"BTC": ("BTC-USD", "XBTUSD"), "ETH": ("ETH-USD", "ETHUSD")}
     OKX_PAIRS = {"BTC": "BTC-USDT", "ETH": "ETH-USDT"}
+    BITSTAMP_PAIRS = {"BTC": "btcusd", "ETH": "ethusd"}
+    BYBIT_PAIRS = {"BTC": "BTCUSDT", "ETH": "ETHUSDT"}
+    BINANCE_US_PAIRS = {"BTC": "BTCUSDT", "ETH": "ETHUSDT"}
 
     def __init__(self, session=None, cache_seconds=20):
         self.session = session or requests.Session()
-        self.session.headers.update({"Accept": "application/json", "User-Agent": "lstrade-kalshi-paper/1.0"})
+        self.session.headers.update({"Accept": "application/json", "User-Agent": "lstrade-spot-feed/1.1"})
         self.cache_seconds = cache_seconds
         self._cache = {}
+        self.last_source = None  # nombre de la fuente del último get_closes_1m ok
 
     def get_closes_1m(self, asset, n=300):
         """Cierres de velas de 1 min en orden ascendente [(ts, close), ...] o None."""
         hit = self._cache.get(asset)
         if hit and time.time() - hit[0] < self.cache_seconds:
+            self.last_source = hit[2] if len(hit) > 2 else self.last_source
             return hit[1]
         cb_pair, kr_pair = self.PAIRS.get(asset, (None, None))
         if cb_pair is None:
             return None
-        okx_pair = self.OKX_PAIRS.get(asset)
-        candles = self._coinbase(cb_pair) or self._kraken(kr_pair) or (self._okx(okx_pair) if okx_pair else None)
-        if candles:
+        sources = (
+            ("coinbase", lambda: self._coinbase(cb_pair)),
+            ("kraken", lambda: self._kraken(kr_pair)),
+            ("okx", lambda: self._okx(self.OKX_PAIRS.get(asset))),
+            ("bitstamp", lambda: self._bitstamp(self.BITSTAMP_PAIRS.get(asset))),
+            ("bybit", lambda: self._bybit(self.BYBIT_PAIRS.get(asset))),
+            ("binance_us", lambda: self._binance_us(self.BINANCE_US_PAIRS.get(asset))),
+        )
+        errors = []
+        for name, fn in sources:
+            try:
+                candles = fn()
+            except Exception as e:
+                errors.append(f"{name}:{e}")
+                continue
+            if not candles:
+                errors.append(f"{name}:empty")
+                continue
+            # Preferir series cuya última vela no esté muy vieja (>5 min = mala)
+            age = time.time() - candles[-1][0]
+            if age > 300:
+                errors.append(f"{name}:stale_{int(age)}s")
+                continue
             candles = candles[-n:]
-            self._cache[asset] = (time.time(), candles)
-        return candles
+            self._cache[asset] = (time.time(), candles, name)
+            self.last_source = name
+            log.info(f"SpotFeed {asset}: {name} ({len(candles)} velas, age={age:.0f}s)")
+            return candles
+        log.warning(f"SpotFeed {asset}: todas las fuentes fallaron — {'; '.join(errors[:8])}")
+        self.last_source = None
+        return None
 
     def _coinbase(self, pair):
+        if not pair:
+            return None
         try:
             resp = self.session.get(f"{self.COINBASE}/products/{pair}/candles",
                                     params={"granularity": 60}, timeout=8)
@@ -153,6 +189,8 @@ class SpotFeed:
             return None
 
     def _kraken(self, pair):
+        if not pair:
+            return None
         try:
             resp = self.session.get(f"{self.KRAKEN}/0/public/OHLC",
                                     params={"pair": pair, "interval": 1}, timeout=8)
@@ -167,6 +205,8 @@ class SpotFeed:
             return None
 
     def _okx(self, pair):
+        if not pair:
+            return None
         try:
             resp = self.session.get(f"{self.OKX}/api/v5/market/candles",
                                     params={"instId": pair, "bar": "1m", "limit": 300}, timeout=8)
@@ -176,4 +216,68 @@ class SpotFeed:
             return out or None
         except Exception as e:
             log.warning(f"OKX candles {pair} falló: {e}")
+            return None
+
+    def _bitstamp(self, pair):
+        if not pair:
+            return None
+        try:
+            # OHLC: https://www.bitstamp.net/api/v2/ohlc/{pair}/
+            resp = self.session.get(
+                f"{self.BITSTAMP}/ohlc/{pair}/",
+                params={"step": 60, "limit": 300},
+                timeout=8,
+            )
+            resp.raise_for_status()
+            rows = ((resp.json() or {}).get("data") or {}).get("ohlc") or []
+            # {timestamp, open, high, low, close, volume}
+            out = sorted(
+                ((int(r["timestamp"]), float(r["close"])) for r in rows if r.get("close")),
+                key=lambda x: x[0],
+            )
+            return out or None
+        except Exception as e:
+            log.warning(f"Bitstamp OHLC {pair} falló: {e}")
+            return None
+
+    def _bybit(self, pair):
+        if not pair:
+            return None
+        try:
+            resp = self.session.get(
+                f"{self.BYBIT}/v5/market/kline",
+                params={"category": "spot", "symbol": pair, "interval": "1", "limit": 200},
+                timeout=8,
+            )
+            resp.raise_for_status()
+            rows = ((resp.json() or {}).get("result") or {}).get("list") or []
+            # Bybit: [startMs, open, high, low, close, volume, turnover] — más nuevo primero
+            out = sorted(
+                ((int(r[0]) // 1000, float(r[4])) for r in rows if len(r) > 4 and r[4]),
+                key=lambda x: x[0],
+            )
+            return out or None
+        except Exception as e:
+            log.warning(f"Bybit kline {pair} falló: {e}")
+            return None
+
+    def _binance_us(self, pair):
+        if not pair:
+            return None
+        try:
+            resp = self.session.get(
+                f"{self.BINANCE_US}/api/v3/klines",
+                params={"symbol": pair, "interval": "1m", "limit": 300},
+                timeout=8,
+            )
+            resp.raise_for_status()
+            rows = resp.json() or []
+            # [openTime, o, h, l, c, ...]
+            out = sorted(
+                ((int(r[0]) // 1000, float(r[4])) for r in rows if len(r) > 4 and r[4]),
+                key=lambda x: x[0],
+            )
+            return out or None
+        except Exception as e:
+            log.warning(f"Binance.US kline {pair} falló: {e}")
             return None

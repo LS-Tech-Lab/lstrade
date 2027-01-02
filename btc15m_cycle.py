@@ -17,7 +17,10 @@ from btc15m_engine import (
 
 log = logging.getLogger("btc15m_cycle")
 MODULE = "btc15m"
-SPOT_MAX_AGE_S = 180
+# Antes 180s: en Vercel a veces la última vela de Coinbase/Kraken llega con
+# 2–3 min de retraso y el ciclo enteraba en "spot BTC viejo" aunque el feed
+# respondía. 300s sigue siendo fresco para un mercado de 15 min.
+SPOT_MAX_AGE_S = 300
 
 
 def _bump_skip(db, reason):
@@ -114,13 +117,27 @@ def run_btc15m_cycle(config, db, client, spot, notifier=None, now=None):
         return {"status": "ok", "new_signals": 0, "reason": "ya_hay_señal_en_este_contrato", "slug": slug}
 
     closes = spot.get_closes_1m("BTC")
-    if not closes or t - closes[-1][0] > SPOT_MAX_AGE_S:
+    src = getattr(spot, "last_source", None)
+    if not closes:
         _bump_skip(db, "spot_stale")
-        return {"status": "error", "detail": "spot BTC viejo o sin datos"}
+        return {
+            "status": "error",
+            "detail": "spot BTC sin datos (Coinbase/Kraken/OKX/Bitstamp/Bybit/Binance.US fallaron)",
+            "spot_source": src,
+        }
+    age = t - closes[-1][0]
+    if age > SPOT_MAX_AGE_S:
+        _bump_skip(db, "spot_stale")
+        return {
+            "status": "error",
+            "detail": f"spot BTC viejo ({int(age)}s > {SPOT_MAX_AGE_S}s)",
+            "spot_source": src,
+            "last_ts": closes[-1][0],
+        }
     series = [c for _, c in closes]
     sigma = realized_sigma_per_min(series)
     if not sigma:
-        return {"status": "error", "detail": "volatilidad no calculable (mín. 10 retornos 1m)"}
+        return {"status": "error", "detail": "volatilidad no calculable (mín. 10 retornos 1m)", "spot_source": src}
 
     ev = _fetch_event(client, slug)
     contract = parse_event(ev, t0) if ev else None
@@ -284,10 +301,17 @@ def run_btc15m_status(config, db, client, spot, now=None):
         return base
 
     closes = spot.get_closes_1m("BTC") if spot is not None else None
+    base["spot_source"] = getattr(spot, "last_source", None) if spot is not None else None
     if not closes or t - closes[-1][0] > SPOT_MAX_AGE_S:
         base["status"] = "error"
-        base["detail"] = "spot BTC viejo o sin datos"
+        age = (t - closes[-1][0]) if closes else None
+        base["detail"] = (
+            f"spot BTC viejo ({int(age)}s)" if age is not None
+            else "spot BTC sin datos (todas las fuentes fallaron)"
+        )
         base["skip_reason"] = "spot_stale"
+        if age is not None:
+            base["spot_age_s"] = round(age, 1)
         return base
     series = [c for _, c in closes]
     sigma = realized_sigma_per_min(series)
