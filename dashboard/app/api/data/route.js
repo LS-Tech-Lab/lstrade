@@ -11,6 +11,7 @@ import {
   computeBtc15mByDistance,
   computeBtc15mEdgeSeries,
 } from "../../../lib/btc15mStats.mjs";
+import { netPaperRow, isUnfilled } from "../../../lib/polymarketPaper.mjs";
 import categorySpec from "../../../polymarket_categories.json";
 
 // FIX: sin esto, Next.js puede pre-renderizar este route handler como
@@ -964,7 +965,7 @@ async function buildPayload() {
       if (!latestIndicatorsBySymbol[row.symbol]) latestIndicatorsBySymbol[row.symbol] = row;
     }
 
-    const resolvedSignals = polymarketResolvedRes.error ? [] : (polymarketResolvedRes.data || []);
+    const resolvedSignals = polymarketResolvedRes.error ? [] : (polymarketResolvedRes.data || []).map(netPaperRow);
     const weatherResolved = weatherResolvedRes.error ? [] : (weatherResolvedRes.data || []);
     const mlbResolved = mlbResolvedRes.error ? [] : (mlbResolvedRes.data || []);
     const btc15mResolved = btc15mResolvedRes.error ? [] : (btc15mResolvedRes.data || []);
@@ -980,9 +981,9 @@ async function buildPayload() {
       const v = r.is_paper;
       return v === 0 || v === false || v === "0";
     };
-    const resolvedPaper = resolvedSignalsCore.filter((r) => !isLiveSignal(r));
+    const resolvedPaper = resolvedSignalsCore.filter((r) => !isLiveSignal(r) && !isUnfilled(r));
     const resolvedLive = resolvedSignalsCore.filter((r) => isLiveSignal(r));
-    const resolvedPaperAll = resolvedSignals.filter((r) => !isLiveSignal(r));
+    const resolvedPaperAll = resolvedSignals.filter((r) => !isLiveSignal(r) && !isUnfilled(r));
     const resolvedLiveAll = resolvedSignals.filter((r) => isLiveSignal(r));
     const polymarketStatsByMode = {
       paper: computePolymarketStats(resolvedPaper),

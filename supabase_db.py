@@ -2,6 +2,7 @@
 Persistencia en Supabase (Postgres vía su API REST), para el modo serverless
 en Vercel. Misma interfaz que db.py (SQLite, modo VPS).
 """
+import logging
 import json
 import math
 import time
@@ -14,6 +15,8 @@ from supabase import create_client
 # bajo el mismo lock que lee el equity. Se deja de importar para no tener
 # un import sin uso real (la lógica que reemplaza vive documentada ahí).
 from config import Config
+
+log = logging.getLogger(__name__)
 
 def _now_iso():
     """Timestamps ISO 8601 nativos de PostgreSQL (timestamptz)."""
@@ -269,6 +272,20 @@ class SupabaseDatabase:
                 pass  # tracking secundario (ver docstring) -- nunca debe romper la resolución real
 
         return new_equity
+
+    def settle_polymarket_paper(self, signal_id, stake, pnl):
+        """Guarda el resultado real en $ de un fill paper y lo suma al equity del módulo.
+
+        Primero la fila (es lo que leen las estadísticas); después el equity, vía la función
+        de migrations/polymarket_apply_fill_pnl.sql (atómica)."""
+        _with_retry(lambda: self.client.table("polymarket_signals").update(
+            {"stake_dollars": round(stake, 4), "pnl_dollars": round(pnl, 4)}).eq("id", signal_id).execute())
+        try:
+            # Sin _with_retry: un reintento tras un timeout podría sumar dos veces.
+            self.client.rpc("apply_fill_pnl", {"p_module": "polymarket", "p_pnl": pnl, "p_default": 20.0}).execute()
+        except Exception as e:
+            log.warning("[equity] no se pudo sumar el fill paper %s: %s", signal_id, e)
+            self.record_equity_sync_failure("polymarket", "apply_fill_pnl", e, signal_id, "polymarket_signals")
 
     def record_equity_sync_failure(self, module, fn_name, error, signal_id=None, signal_table=None):
         """
@@ -748,8 +765,10 @@ class SupabaseDatabase:
             return res.data or []
 
     def count_open_polymarket_positions(self, is_paper=None):
-        rows = self.get_open_polymarket_signals(is_paper=is_paper)
-        return len(rows)
+        """Solo posiciones con fill: las rechazadas y las señales viejas no ocupan cupo."""
+        modes = ("paper", "live") if is_paper is None else (("paper",) if is_paper else ("live",))
+        rows = self.get_open_polymarket_signals()
+        return sum(1 for r in rows if r.get("execution_mode") in modes)
 
     def resolve_polymarket_signal(self, signal_id, exit_price, outcome,
                                   observed_exit_price=None, observed_exit_bid=None):

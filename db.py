@@ -152,6 +152,7 @@ class Database:
             ("shares", "REAL"),
             ("fill_price", "REAL"),
             ("execution_mode", "TEXT"),
+            ("pnl_dollars", "REAL"),
         ):
             try:
                 c.execute(f"ALTER TABLE polymarket_signals ADD COLUMN {col} {coltype}")
@@ -314,6 +315,13 @@ class Database:
         new_equity = base + pnl
         self.record_equity(new_equity, module=module)
         return new_equity
+
+    def settle_polymarket_paper(self, signal_id, stake, pnl):
+        """Guarda el resultado real en $ de un fill paper y lo suma al equity del módulo."""
+        self.conn.execute("UPDATE polymarket_signals SET stake_dollars=?, pnl_dollars=? WHERE id=?",
+                          (stake, pnl, signal_id))
+        base = self.last_equity("polymarket")
+        self.record_equity((20.0 if base is None else base) + pnl, module="polymarket")
 
     def current_exposure_pct(self, equity):
         cutoff = time.time() - 24 * 3600
@@ -637,17 +645,14 @@ class Database:
         self.conn.commit()
 
     def count_open_polymarket_positions(self, is_paper=None):
-        """Cantidad de señales abiertas (sin outcome). Filtra por paper/live si se pide."""
-        if is_paper is None:
-            row = self.conn.execute(
-                "SELECT COUNT(*) as n FROM polymarket_signals WHERE outcome IS NULL"
-            ).fetchone()
-        else:
-            row = self.conn.execute(
-                "SELECT COUNT(*) as n FROM polymarket_signals WHERE outcome IS NULL AND is_paper = ?",
-                (1 if is_paper else 0,),
-            ).fetchone()
-        return int(row["n"] if row else 0)
+        """Solo posiciones con fill: las rechazadas y las señales viejas no ocupan cupo."""
+        modes = ("paper", "live") if is_paper is None else (("paper",) if is_paper else ("live",))
+        marks = ",".join("?" * len(modes))
+        row = self.conn.execute(
+            f"SELECT COUNT(*) as n FROM polymarket_signals WHERE outcome IS NULL AND execution_mode IN ({marks})",
+            modes,
+        ).fetchone()
+        return row["n"]
 
     def get_open_polymarket_signals(self, is_paper=None):
         if is_paper is None:

@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 os.environ.setdefault("SUPABASE_URL", "http://x")
 os.environ.setdefault("SUPABASE_KEY", "x")
 
+import time
+
 import pytest
 
 from config import Config
@@ -393,20 +395,23 @@ def test_client_fee_multiplier():
 
 
 def test_spot_feed_coinbase_then_kraken_fallback():
-    cb = [[1700000120, 1, 2, 1, 101.0, 5], [1700000060, 1, 2, 1, 100.0, 5]]   # más nuevo primero
+    # velas recientes: el feed descarta series con más de 5 minutos
+    t1 = int(time.time()) // 60 * 60
+    t0 = t1 - 60
+    cb = [[t1, 1, 2, 1, 101.0, 5], [t0, 1, 2, 1, 100.0, 5]]   # más nuevo primero
 
     def h(url, params):
         if "coinbase" in url:
             return R(200, cb)
         return R(500)
     out = SpotFeed(session=S(h)).get_closes_1m("BTC")
-    assert out == [(1700000060, 100.0), (1700000120, 101.0)]                  # ascendente
+    assert out == [(t0, 100.0), (t1, 101.0)]                  # ascendente
 
-    kr = {"result": {"XXBTZUSD": [[1700000060, "1", "2", "1", "99.5", "1", "1", 1]], "last": 1}}
+    kr = {"result": {"XXBTZUSD": [[t1, "1", "2", "1", "99.5", "1", "1", 1]], "last": 1}}
 
     def h2(url, params):
         return R(500) if "coinbase" in url else R(200, kr)
-    assert SpotFeed(session=S(h2)).get_closes_1m("BTC") == [(1700000060, 99.5)]
+    assert SpotFeed(session=S(h2)).get_closes_1m("BTC") == [(t1, 99.5)]
     assert SpotFeed(session=S(lambda u, p: R(500))).get_closes_1m("BTC") is None
     assert SpotFeed(session=S(h)).get_closes_1m("DOGE") is None
 

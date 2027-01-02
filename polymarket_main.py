@@ -306,6 +306,9 @@ def run_polymarket_cycle(config, client, notifier, state_store, db=None, top_n=N
             stake_dollars = shares = fill_price = execution_mode = None
             if getattr(config, "POLYMARKET_PAPER_TRADING", True) or getattr(config, "POLYMARKET_LIVE_TRADING", False):
                 if getattr(config, "POLYMARKET_AUTO_EXECUTE", True):
+                    # Solo un fill real pasa a "paper"/"live"; lo demás queda "rejected":
+                    # se sigue como señal, pero no ocupa cupo ni mueve equity.
+                    execution_mode = "rejected"
                     executor = PolymarketExecutor(config, client, db)
                     exec_result = executor.execute_signal(signal, token_id, book_snapshot=book_snap)
                     if exec_result.get("status") == "filled":
@@ -558,8 +561,11 @@ def run_polymarket_cycle_serverless(config, client, notifier, db, state_store,
             # NUEVO (01/01/2027): paper execution (mismo path que modo local).
             is_paper = True
             stake_dollars = shares = fill_price = execution_mode = None
-            if (getattr(config, "POLYMARKET_PAPER_TRADING", True) or getattr(config, "POLYMARKET_LIVE_TRADING", False)) \
-                    and getattr(config, "POLYMARKET_AUTO_EXECUTE", True) and time_left() > 1.0:
+            auto_exec = (getattr(config, "POLYMARKET_PAPER_TRADING", True) or getattr(config, "POLYMARKET_LIVE_TRADING", False)) \
+                and getattr(config, "POLYMARKET_AUTO_EXECUTE", True)
+            if auto_exec:
+                execution_mode = "rejected"  # ver comentario en el camino local
+            if auto_exec and time_left() > 1.0:
                 executor = PolymarketExecutor(config, client, db)
                 exec_result = executor.execute_signal(signal, token_id, book_snapshot=book_snap)
                 if exec_result.get("status") == "filled":

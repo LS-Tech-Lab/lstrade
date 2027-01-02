@@ -7,6 +7,7 @@ import { DimensionTable, EquityCard, GLOSSARY, Glossary, PerformanceCard, PlainS
 // 1/"1"/true → paper; null/undefined → legacy (solo alerta).
 // Postgres/JSON a veces serializa enteros como string; hay que aceptar ambos.
 function rowMode(r) {
+  if (r.execution_mode === "rejected") return "rejected";
   const v = r.is_paper;
   if (v === 0 || v === false || v === "0") return "live";
   if (v === 1 || v === true || v === "1") return "paper";
@@ -25,6 +26,7 @@ const EMPTY_STATS = { n: 0, win_rate: null, avg_return_pct: null, expectancy_r: 
 
 function modeBadge(r) {
   const m = rowMode(r);
+  if (m === "rejected") return { text: "NO EJECUTADA", className: "mode-badge mode-badge-legacy" };
   if (m === "live") return { text: "LIVE", className: "mode-badge mode-badge-live" };
   if (m === "paper" && (r.stake_dollars != null || r.execution_mode)) {
     return { text: "PAPER", className: "mode-badge mode-badge-paper" };

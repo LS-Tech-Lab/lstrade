@@ -59,3 +59,11 @@ def accounting_exit_price(level_price, observed_bid, enabled=True):
         if 0.0 < bid < 1.0:
             return bid
     return level_price
+
+
+def paper_pnl(shares, fill_price, exit_price, rate, outcome, fee_on_target_exit=False):
+    """P&L en $ de un fill paper: (salida - compra) * acciones, menos comisiones."""
+    fee = fee_per_share(fill_price, rate)
+    if outcome == "stop" or (outcome == "target" and fee_on_target_exit):
+        fee += fee_per_share(exit_price, rate)
+    return shares * (exit_price - fill_price - fee)

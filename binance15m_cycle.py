@@ -1,11 +1,11 @@
 """Fase 1 — paper/señales BTC Up/Down 15m en Binance Prediction.
 
 - /api/binance15m_cycle   evalúa el mercado activo y abre señal paper (sin órdenes)
-- /api/binance15m_resolve cierra por precio BTCUSDT inicio vs fin (proxy resolución)
+- /api/binance15m_resolve cierra por precio BTCUSDT de Binance, inicio vs fin (aproximación)
 - /api/binance15m_status  diagnóstico
 
 Requisitos: BINANCE_API_KEY + BINANCE_API_SECRET + BN15M_ENABLED=true
-Resolución paper: close BTCUSDT al t_end vs price_to_beat (spot al señalizar o al t_start).
+Resolución paper: BTCUSDT al t_end vs price_to_beat (metadata o BTCUSDT al t_start).
 Empate exacto → VOID (0 PnL), alineado a la regla 50-50 de Binance a nivel paper simple.
 """
 from __future__ import annotations
@@ -57,40 +57,47 @@ def _bump_skip(db, reason):
         log.debug("skip tally: %s", e)
 
 
-def _fetch_btcusdt_close_at(session, ts_sec: float) -> float | None:
-    """Close de la vela 1m de Binance que contiene ts_sec (público, sin key)."""
-    try:
-        import requests
-        start_ms = int(ts_sec - 60) * 1000
-        end_ms = int(ts_sec + 60) * 1000
-        r = (session or requests).get(
-            "https://api.binance.com/api/v3/klines",
-            params={"symbol": "BTCUSDT", "interval": "1m", "startTime": start_ms, "endTime": end_ms, "limit": 5},
-            timeout=8,
-        )
-        r.raise_for_status()
-        rows = r.json() or []
-        if not rows:
-            # fallback: última vela cerrada
-            r2 = (session or requests).get(
-                "https://api.binance.com/api/v3/klines",
-                params={"symbol": "BTCUSDT", "interval": "1m", "limit": 2},
-                timeout=8,
+# data-api.binance.vision es el host público de datos; api.binance.com bloquea algunas regiones.
+KLINE_HOSTS = ("https://data-api.binance.vision", "https://api.binance.com")
+
+
+def _fetch_klines(session=None, **params):
+    """Velas 1m BTCUSDT de Binance (públicas, sin key) o None."""
+    import requests
+    for host in KLINE_HOSTS:
+        try:
+            r = (session or requests).get(
+                f"{host}/api/v3/klines",
+                params={"symbol": "BTCUSDT", "interval": "1m", **params}, timeout=6,
             )
-            r2.raise_for_status()
-            rows = r2.json() or []
-        if not rows:
-            return None
-        # Elegir la vela cuyo open_time es <= ts
-        best = None
-        for row in rows:
-            open_ts = int(row[0]) / 1000.0
-            if open_ts <= ts_sec:
-                best = float(row[4])
-        return best if best is not None else float(rows[-1][4])
-    except Exception as e:
-        log.warning("klines BTCUSDT @ %s: %s", ts_sec, e)
+            r.raise_for_status()
+            rows = r.json()
+            if rows:
+                return rows
+        except Exception as e:
+            log.warning("klines %s: %s", host, e)
+    return None
+
+
+def _fetch_btcusdt_price_at(session, ts_sec: float) -> float | None:
+    """Precio al instante ts_sec: apertura de la vela 1m que empieza ahí. Sin vela exacta, None."""
+    minute_ms = int(ts_sec // 60 * 60) * 1000
+    rows = _fetch_klines(session, startTime=minute_ms, limit=1)
+    if not rows or int(rows[0][0]) != minute_ms:
         return None
+    return float(rows[0][1])
+
+
+class BinanceSpotFeed:
+    """Mismo formato que SpotFeed, pero con el precio de Binance (el mismo con el que se resuelve)."""
+    last_source = "binance"
+
+    def __init__(self, session=None):
+        self.session = session
+
+    def get_closes_1m(self, asset, n=300):
+        rows = _fetch_klines(self.session, limit=n) if asset == "BTC" else None
+        return [(int(r[0]) // 1000, float(r[4])) for r in rows] if rows else None
 
 
 def evaluate_binance_entry(contract, now_ts, spot, sigma_min, books, cfg):
@@ -198,7 +205,7 @@ def evaluate_binance_entry(contract, now_ts, spot, sigma_min, books, cfg):
     return best, None
 
 
-def _build_contract_from_topic(topic, detail, up, down, now_ts, spot_px):
+def _build_contract_from_topic(topic, detail, up, down, now_ts, session=None):
     topic_id = topic.get("marketTopicId") or topic.get("id")
     slug = topic.get("slug") or f"bn-btc-15m-{topic_id}"
     # Tiempos
@@ -217,7 +224,7 @@ def _build_contract_from_topic(topic, detail, up, down, now_ts, spot_px):
     except (TypeError, ValueError):
         start_s = end_s - WINDOW_SEC
 
-    # price_to_beat: preferir metadata; si no, spot actual al inicio de ventana
+    # price_to_beat: metadata; si no, precio de Binance al INICIO de la ventana. Nunca el actual.
     ptb = None
     for src in (detail, topic):
         if not isinstance(src, dict):
@@ -231,8 +238,8 @@ def _build_contract_from_topic(topic, detail, up, down, now_ts, spot_px):
                     pass
         if ptb:
             break
-    if not ptb and spot_px:
-        ptb = float(spot_px)
+    if not ptb and start_s <= now_ts:
+        ptb = _fetch_btcusdt_price_at(session, start_s)
 
     return {
         "slug": str(slug),
@@ -339,7 +346,7 @@ def run_binance15m_cycle(config, db, spot, notifier=None, client=None, now=None)
         log.warning("market_detail %s: %s", topic_id, e)
 
     up, down = extract_up_down_tokens(detail if detail else topic)
-    contract = _build_contract_from_topic(topic, detail, up, down, t, spot_px)
+    contract = _build_contract_from_topic(topic, detail, up, down, t, getattr(spot, "session", None))
 
     books = {"up": {}, "down": {}}
     for side, outcome in (("up", up), ("down", down)):
@@ -450,7 +457,7 @@ def run_binance15m_resolve(config, db, notifier=None, now=None):
         ptb = sig.get("price_to_beat")
         if ptb is None:
             ptb = sig.get("spot")
-        final = _fetch_btcusdt_close_at(sess, t_end)
+        final = _fetch_btcusdt_price_at(sess, t_end)
         if final is None or ptb is None:
             errors += 1
             continue

@@ -54,11 +54,12 @@ def cap_check(report):
     return [c for c in report["checks"] if c["label"].startswith("Aperturas hoy")]
 
 
-def test_default_cap_is_two_per_day():
-    assert Config.CRYPTO_MAX_NEW_ENTRIES_PER_DAY == 2
+def test_default_cap_is_ten_per_day():
+    assert Config.CRYPTO_MAX_NEW_ENTRIES_PER_DAY == 10
 
 
-def test_cap_blocks_when_reached_and_explains():
+def test_cap_blocks_when_reached_and_explains(monkeypatch):
+    monkeypatch.setattr(Config, "CRYPTO_MAX_NEW_ENTRIES_PER_DAY", 2)
     r = rm.RiskManager(Config, RiskDB(entries=2)).check("ADA/USDT", SIGNAL, 20.0, ticker=TICKER)
     (c,) = cap_check(r)
     assert c["ok"] is False and r["pass"] is False

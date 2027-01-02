@@ -13,7 +13,7 @@ from db import Database
 from polymarket_client import PolymarketClient
 from telegram_notifier import TelegramNotifier
 from risk_manager import calculate_stake, module_drawdown_mult, clamp_r_multiple
-from polymarket_fees import net_r_multiple, accounting_exit_price
+from polymarket_fees import net_r_multiple, accounting_exit_price, paper_pnl
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 log = logging.getLogger("polymarket_track_results")
@@ -63,6 +63,19 @@ def _safe_pnl_dollars(db, module, r_multiple, risk_pct):
     except Exception as e:
         log.warning(f"[equity] no se pudo calcular pnl en $ de {module}: {e}")
         return None
+
+def _settle_paper(db, sig, exit_price, outcome, config):
+    """Liquida un fill paper con su precio y tamaño reales. Devuelve (pnl, retorno_pct, compra)."""
+    fill, shares = float(sig["fill_price"]), float(sig["shares"])
+    stake = float(sig.get("stake_dollars") or shares * fill)
+    pnl = paper_pnl(shares, fill, exit_price, getattr(config, "POLYMARKET_TAKER_FEE_RATE", 0.0), outcome,
+                    getattr(config, "POLYMARKET_FEE_ON_TARGET_EXIT", False))
+    try:
+        db.settle_polymarket_paper(sig["id"], stake, pnl)
+    except Exception as e:
+        log.warning(f"[paper] no se pudo liquidar la señal {sig['id']}: {e}")
+    return pnl, (pnl / stake * 100 if stake > 0 else 0.0), fill
+
 
 def check_open_signals(db, client, notifier, config, open_signals=None, time_budget_seconds=18, request_timeout=6):
     """
@@ -249,8 +262,13 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
                 # risk_manager.py para cripto (RISK_PCT_PER_TRADE). Ver
                 # apply_r_multiple_pnl en supabase_db.py.
                 stop_distance = abs(sig["entry"] - sig["stop"])
-                pnl_dollars = None
-                if stop_distance > 0:
+                pnl_dollars = paper = None
+                mode = sig.get("execution_mode")
+                if mode == "paper":
+                    paper = _settle_paper(db, sig, final_price, late_outcome, config)
+                    pnl_dollars = paper[0]
+                # "rejected" no mueve equity; sin modo = señal previa a la Fase 1 (cálculo de siempre).
+                elif mode is None and stop_distance > 0:
                     # NUEVO (20/12/2026): R neto de comisión taker (ver polymarket_fees.py); el tope
                     # MAX_LOSS_R se aplica DESPUÉS de restarla.
                     r_multiple = net_r_multiple(sig["entry"], final_price, stop_distance,
@@ -270,12 +288,19 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
                 )
                 if notifier.enabled:
                     late_return_pct = ((final_price - sig["entry"]) / sig["entry"]) * 100 if sig["entry"] > 0 else None
+                    entry_shown = sig["entry"]
+                    if paper:
+                        late_return_pct, entry_shown = paper[1], paper[2]
                     pnl_txt = f" (${pnl_dollars:+.2f})" if pnl_dollars is not None else ""
+                    late_word = "📈 Ganaste" if (late_return_pct or 0) >= 0 else "📉 Perdiste"
+                    if mode == "rejected":
+                        late_word = ("📈 No ejecutada; habría ganado" if (late_return_pct or 0) >= 0
+                                     else "📉 No ejecutada; habría perdido")
                     late_profit_line = (
-                        f"{'📈 Ganaste' if late_return_pct >= 0 else '📉 Perdiste'} {abs(late_return_pct):.1f}%{pnl_txt}\n"
-                        f"💰 Entrada: ${sig['entry']:.3f} → Cierre: ${final_price:.3f}"
+                        f"{late_word} {abs(late_return_pct):.1f}%{pnl_txt}\n"
+                        f"💰 Entrada: ${entry_shown:.3f} → Cierre: ${final_price:.3f}"
                         if late_return_pct is not None
-                        else f"💰 Entrada: ${sig['entry']:.3f} → Cierre: ${final_price:.3f}"
+                        else f"💰 Entrada: ${entry_shown:.3f} → Cierre: ${final_price:.3f}"
                     )
                     # AUDITORÍA (11/09/2026): el aviso de "revisar
                     # manualmente" solo tiene sentido cuando el resultado
@@ -324,8 +349,12 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
         # AUDITORÍA (07/09/2026): ver comentario equivalente más arriba
         # (rama de cierre tardío sin cruce detectado a tiempo).
         stop_distance = abs(sig["entry"] - sig["stop"])
-        pnl_dollars = None
-        if stop_distance > 0:
+        pnl_dollars = paper = None
+        mode = sig.get("execution_mode")
+        if mode == "paper":
+            paper = _settle_paper(db, sig, fill_price, outcome, config)
+            pnl_dollars = paper[0]
+        elif mode is None and stop_distance > 0:
             # NUEVO (20/12/2026): R neto de comisión taker (ver polymarket_fees.py).
             # NUEVO (25/12/2026): se contabiliza con el bid observado (ver accounting_exit_price).
             r_multiple = net_r_multiple(sig["entry"], fill_price, stop_distance,
@@ -350,13 +379,18 @@ def check_open_signals(db, client, notifier, config, open_signals=None, time_bud
         # AUDITORÍA (11/09/2026): se agrega el $ ganado/perdido (no solo el
         # %) y se separa la línea de entrada/salida del resultado, mismo
         # criterio de claridad que se aplicó al memo de cripto.
+        entry_shown = sig["entry"]
         return_pct = ((fill_price - sig["entry"]) / sig["entry"]) * 100 if sig["entry"] > 0 else None
+        if paper:
+            return_pct, entry_shown = paper[1], paper[2]
         if return_pct is not None:
             result_word = "📈 Ganaste" if return_pct >= 0 else "📉 Perdiste"
+            if mode == "rejected":
+                result_word = "📈 No ejecutada; habría ganado" if return_pct >= 0 else "📉 No ejecutada; habría perdido"
             pnl_txt = f" (${pnl_dollars:+.2f})" if pnl_dollars is not None else ""
-            profit_line = f"{result_word} {abs(return_pct):.1f}%{pnl_txt}\n💰 Entrada: ${sig['entry']:.3f} → Salida: ${fill_price:.3f}"
+            profit_line = f"{result_word} {abs(return_pct):.1f}%{pnl_txt}\n💰 Entrada: ${entry_shown:.3f} → Salida: ${fill_price:.3f}"
         else:
-            profit_line = f"💰 Entrada: ${sig['entry']:.3f} → Salida: ${fill_price:.3f}"
+            profit_line = f"💰 Entrada: ${entry_shown:.3f} → Salida: ${fill_price:.3f}"
 
         current_liquidity = client.fetch_order_book_liquidity(sig["token_id"])
         liquidity_warning = (

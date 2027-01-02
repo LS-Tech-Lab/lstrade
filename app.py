@@ -926,10 +926,10 @@ async def btc15m_status_get(request: Request):
 # Requiere BINANCE_API_KEY + BINANCE_API_SECRET + BN15M_ENABLED=true
 # ────────────────────────────────────────────────────────────────────
 def run_binance15m_cycle_job():
-    from binance15m_cycle import run_binance15m_cycle as _bn15m_cycle
+    from binance15m_cycle import BinanceSpotFeed, run_binance15m_cycle as _bn15m_cycle
     config = Config
     db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
-    return _bn15m_cycle(config, db, SpotFeed(), TelegramNotifier(config))
+    return _bn15m_cycle(config, db, BinanceSpotFeed(), TelegramNotifier(config))
 
 def run_binance15m_resolve_job():
     from binance15m_cycle import run_binance15m_resolve as _bn15m_resolve
@@ -938,10 +938,10 @@ def run_binance15m_resolve_job():
     return _bn15m_resolve(config, db, notifier=TelegramNotifier(config))
 
 def run_binance15m_status_job():
-    from binance15m_cycle import run_binance15m_status as _bn15m_status
+    from binance15m_cycle import BinanceSpotFeed, run_binance15m_status as _bn15m_status
     config = Config
     db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
-    return _bn15m_status(config, db, SpotFeed())
+    return _bn15m_status(config, db, BinanceSpotFeed())
 
 @app.get("/api/binance15m_cycle")
 async def binance15m_cycle_get(request: Request):
