@@ -109,17 +109,6 @@ def run_btc15m_cycle(config, db, client, spot, notifier=None, now=None):
     t0 = window_start(t)
     slug = slug_for(t0)
 
-    open_sigs = db.get_open_btc15m_signals()
-    max_open = int(getattr(config, "BTC15M_MAX_OPEN", 3))
-    if len(open_sigs) >= max_open:
-        _bump_skip(db, "max_open")
-        return {"status": "ok", "new_signals": 0, "reason": "max_open", "open": len(open_sigs)}
-
-    # Una sola posición por contrato (slug)
-    if any(s.get("slug") == slug for s in open_sigs):
-        _bump_skip(db, "ya_hay_señal_en_este_contrato")
-        return {"status": "ok", "new_signals": 0, "reason": "ya_hay_señal_en_este_contrato", "slug": slug}
-
     closes = spot.get_closes_1m("BTC")
     src = getattr(spot, "last_source", None)
     if not closes:
@@ -160,16 +149,26 @@ def run_btc15m_cycle(config, db, client, spot, notifier=None, now=None):
         if contract.get("condition_id") else None
     )
 
-    cand, why = evaluate_entry(contract, t, series[-1], sigma, books, fee, config)
-    # Sombra métrica + histograma de skips (no bloquea el cycle)
+    # La sombra se guarda en CADA corrida; los límites de señales van después.
     try:
-        from btc15m_engine import diagnose_market
         diag = diagnose_market(contract, t, series[-1], sigma, books, fee, config)
         _log_shadow(db, contract, series[-1], sigma, books, fee, diag, config)
     except Exception as e:
         log.warning(f"diagnose/shadow: {e}")
+
+    open_sigs = db.get_open_btc15m_signals()
+    max_open = int(getattr(config, "BTC15M_MAX_OPEN", 3))
+    if len(open_sigs) >= max_open:
+        _bump_skip(db, "max_open")
+        return {"status": "ok", "new_signals": 0, "reason": "max_open", "open": len(open_sigs)}
+    # Una sola posición por contrato (slug)
+    if any(s.get("slug") == slug for s in open_sigs):
+        _bump_skip(db, "ya_hay_señal_en_este_contrato")
+        return {"status": "ok", "new_signals": 0, "reason": "ya_hay_señal_en_este_contrato", "slug": slug}
+
+    cand, why = evaluate_entry(contract, t, series[-1], sigma, books, fee, config)
     if cand is None:
-        _bump_skip(db, why or "sin_edge")
+        _bump_skip(db, why)
         return {
             "status": "ok",
             "new_signals": 0,
@@ -177,51 +176,6 @@ def run_btc15m_cycle(config, db, client, spot, notifier=None, now=None):
             "slug": slug,
             "model_version": MODEL_VERSION,
         }
-
-    # Confirmación: el edge debe sostenerse BTC15M_CONFIRM_S (modo manual).
-    confirm_s = float(getattr(config, "BTC15M_CONFIRM_S", 0) or 0)
-    if getattr(config, "BTC15M_MANUAL_MODE", False) and confirm_s > 0 and db is not None:
-        import json as _json
-        key = f"btc15m_confirm:{slug}:{cand['side']}"
-        try:
-            raw = db.get_state(key)
-            prev = _json.loads(raw) if isinstance(raw, str) and raw else None
-        except Exception:
-            prev = None
-        now_ts = t
-        if not prev or prev.get("side") != cand["side"] or abs(float(prev.get("ev_net", 0)) - float(cand["ev_net"])) > 0.08:
-            db.set_state(key, _json.dumps({"side": cand["side"], "ev_net": cand["ev_net"], "since": now_ts, "my_prob": cand["my_prob"]}))
-            _bump_skip(db, "confirmando")
-            return {
-                "status": "ok",
-                "new_signals": 0,
-                "reason": "confirmando",
-                "slug": slug,
-                "side": cand["side"],
-                "ev_net": cand["ev_net"],
-                "confirm_left_s": confirm_s,
-                "confidence_tier": cand.get("confidence_tier"),
-                "model_version": MODEL_VERSION,
-            }
-        elapsed_conf = now_ts - float(prev.get("since") or now_ts)
-        if elapsed_conf < confirm_s:
-            _bump_skip(db, "confirmando")
-            return {
-                "status": "ok",
-                "new_signals": 0,
-                "reason": "confirmando",
-                "slug": slug,
-                "side": cand["side"],
-                "ev_net": cand["ev_net"],
-                "confirm_left_s": round(confirm_s - elapsed_conf, 1),
-                "confidence_tier": cand.get("confidence_tier"),
-                "model_version": MODEL_VERSION,
-            }
-        # confirmado: limpiar clave
-        try:
-            db.set_state(key, "")
-        except Exception:
-            pass
 
     close_iso = datetime.fromtimestamp(cand["t_end"], tz=timezone.utc).isoformat()
     row = {

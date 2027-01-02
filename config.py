@@ -663,39 +663,24 @@ class Config:
     # (diferencia -0.109R, IC95% +/-0.097). false = comportamiento anterior (contabilidad al nivel).
     POLYMARKET_ACCOUNT_AT_OBSERVED_BID = _bool("POLYMARKET_ACCOUNT_AT_OBSERVED_BID", True)
 
-    # NUEVO (26/12/2026): sombra de BTC "Up or Down" 15 min en Polymarket (modelo del repo
-    # robot-polymarket, ver btc15m_engine.py). Solo mide modelo vs mercado: NO abre señales ni opera.
     # Polymarket BTC Up/Down 15m — paper trading (Chainlink TWAP 60s). No Kalshi.
     BTC15M_ENABLED = _bool("BTC15M_ENABLED", True)
     BTC15M_STARTING_EQUITY = _float("BTC15M_STARTING_EQUITY", 10.0)  # equity inicial del módulo
     BTC15M_STAKE_USD = _float("BTC15M_STAKE_USD", 1.0)              # piso de stake por señal ($1)
     BTC15M_MAX_OPEN = _int("BTC15M_MAX_OPEN", 3)
-    BTC15M_MIN_EV_NET = _float("BTC15M_MIN_EV_NET", 0.03)
-    BTC15M_MIN_PRICE = _float("BTC15M_MIN_PRICE", 0.15)
-    BTC15M_MAX_PRICE = _float("BTC15M_MAX_PRICE", 0.85)
+    # Regla de entrada (02/01/2027, "MKx" del robot anterior): lado que va ganando, BTC ≥ $20
+    # a favor, precio 70–89¢, faltando 1–9 min. Se mantiene hasta la resolución.
+    BTC15M_MIN_PRICE = _float("BTC15M_MIN_PRICE", 0.70)
+    BTC15M_MAX_PRICE = _float("BTC15M_MAX_PRICE", 0.89)
+    BTC15M_MIN_DIST_USD = _float("BTC15M_MIN_DIST_USD", 20.0)
     BTC15M_MAX_SPREAD = _float("BTC15M_MAX_SPREAD", 0.05)
-    BTC15M_MIN_LEFT_S = _float("BTC15M_MIN_LEFT_S", 180)   # no entrar con <3 min
-    BTC15M_MAX_LEFT_S = _float("BTC15M_MAX_LEFT_S", 720)   # ni con >12 min
+    BTC15M_MIN_LEFT_S = _float("BTC15M_MIN_LEFT_S", 60)
+    BTC15M_MAX_LEFT_S = _float("BTC15M_MAX_LEFT_S", 540)
+    # Solo para el modelo informativo (se guarda para compararlo con el mercado).
     BTC15M_VOL_MULT = _float("BTC15M_VOL_MULT", 1.3)
     BTC15M_P_FLOOR = _float("BTC15M_P_FLOOR", 0.02)
     BTC15M_P_CEIL = _float("BTC15M_P_CEIL", 0.98)
-    BTC15M_MODEL_WEIGHT = _float("BTC15M_MODEL_WEIGHT", 0.6)
-    BTC15M_MIN_ELAPSED_S = _float("BTC15M_MIN_ELAPSED_S", 60)
-    BTC15M_MAX_ELAPSED_S = _float("BTC15M_MAX_ELAPSED_S", 840)
-    BTC15M_MIN_GAP_S = _float("BTC15M_MIN_GAP_S", 270)  # legado sombra; ya no limita entradas
     BTC15M_NOTIFY = _bool("BTC15M_NOTIFY", True)
-    # Señales para compra MANUAL en Polymarket (humano ~30–90s de lag).
-    # Más selectivo que el paper auto: menos señales, más calidad esperada.
-    BTC15M_MANUAL_MODE = _bool("BTC15M_MANUAL_MODE", True)
-    BTC15M_MIN_PROB = _float("BTC15M_MIN_PROB", 0.48)       # un poco más de lado, menos coin-flip
-    BTC15M_MIN_EV_MANUAL = _float("BTC15M_MIN_EV_MANUAL", 0.035)  # 0.06 era demasiado estricto en mercados eficientes
-    BTC15M_MIN_LEFT_MANUAL_S = _float("BTC15M_MIN_LEFT_MANUAL_S", 210)  # ≥3.5 min para ejecutar a mano
-    BTC15M_MAX_LEFT_MANUAL_S = _float("BTC15M_MAX_LEFT_MANUAL_S", 780)
-    BTC15M_CONFIRM_S = _float("BTC15M_CONFIRM_S", 25)       # 45s bloqueaba casi todo el edge efímero
-    BTC15M_MAX_DIVERGENCE = _float("BTC15M_MAX_DIVERGENCE", 0.22)  # |p_model−mid| máx
-    BTC15M_REQUIRE_SPOT_AGREE = _bool("BTC15M_REQUIRE_SPOT_AGREE", True)  # spot del lado
-    BTC15M_TIER_A_EV = _float("BTC15M_TIER_A_EV", 0.10)
-    BTC15M_TIER_A_PROB = _float("BTC15M_TIER_A_PROB", 0.65)
 
     # AUDITORÍA (09/09/2026, pedido del usuario -- backtest de calibración
     # sobre 51 señales de MLB ya resueltas): el modelo de estimate_win_probability()

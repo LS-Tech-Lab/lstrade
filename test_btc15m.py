@@ -138,40 +138,25 @@ def test_parse_event_and_resolution():
     assert c["token_up"] == "tU"
 
 
-def test_evaluate_entry_picks_side():
-    c = eng.parse_event(_event(ptb=85000), T0)
-    # DOWN barato con spot por encima del strike → edge en UP; ask UP moderado
-    books = {"up": {"best_bid": 0.40, "best_ask": 0.42}, "down": {"best_bid": 0.55, "best_ask": 0.58}}
-    sig = eng.realized_sigma_per_min([85000 * (1 + 0.002 * ((-1) ** i)) for i in range(50)])
-    class Soft:
-        BTC15M_MIN_LEFT_S = 60
-        BTC15M_MAX_LEFT_S = 900
-        BTC15M_MIN_ELAPSED_S = 0
-        BTC15M_VOL_MULT = 1.0
-        BTC15M_P_FLOOR = 0.02
-        BTC15M_P_CEIL = 0.98
-        BTC15M_MODEL_WEIGHT = 1.0  # solo modelo
-        BTC15M_MIN_PRICE = 0.10
-        BTC15M_MAX_PRICE = 0.90
-        BTC15M_MAX_SPREAD = 0.10
-        BTC15M_MIN_EV_NET = 0.0
-        BTC15M_MANUAL_MODE = False
-        BTC15M_MIN_PROB = 0.0
-        BTC15M_MAX_DIVERGENCE = 1.0
-        BTC15M_REQUIRE_SPOT_AGREE = False
-    cand, why = eng.evaluate_entry(c, T0 + 400, 87000, sig, books, FEE, Soft)
-    assert cand is not None, why
-    assert cand["side"] in ("UP", "DOWN")
+def test_evaluate_entry_buys_the_leading_side():
+    c = eng.parse_event(_event(ptb=86900), T0)
+    books = {"up": {"best_bid": 0.78, "best_ask": 0.80}, "down": {"best_bid": 0.19, "best_ask": 0.22}}
+    cand, why = eng.evaluate_entry(c, T0 + 500, 87000, 0.001, books, FEE, Config)
+    assert why is None and cand["side"] == "UP" and cand["token_id"] == "tU"
+    assert cand["my_prob"] == pytest.approx(0.79)  # la del mercado, no la del modelo
 
 
-def test_evaluate_rejects_no_edge():
-    c = eng.parse_event(_event(), T0)
-    # asks caros, EV negativo
-    books = {"up": {"best_bid": 0.90, "best_ask": 0.93}, "down": {"best_bid": 0.90, "best_ask": 0.93}}
-    sig = eng.VOL_FLOOR_PER_MIN
-    cand, why = eng.evaluate_entry(c, T0 + 400, 87000, sig, books, FEE, Config)
-    assert cand is None
-    assert why in ("sin_edge", "ventana_de_tiempo") or why is not None
+@pytest.mark.parametrize("offset,spot,ask,why", [
+    (200, 87000, 0.80, "ventana_de_tiempo"),   # quedan 700 s
+    (870, 87000, 0.80, "ventana_de_tiempo"),   # quedan 30 s
+    (500, 86910, 0.80, "btc_cerca"),           # solo $10 a favor
+    (500, 87000, 0.95, "precio_fuera_rango"),
+    (500, 87000, 0.60, "precio_fuera_rango"),
+])
+def test_evaluate_entry_rejects(offset, spot, ask, why):
+    c = eng.parse_event(_event(ptb=86900), T0)
+    books = {"up": {"best_bid": ask - 0.02, "best_ask": ask}, "down": {"best_bid": 0.1, "best_ask": 0.12}}
+    assert eng.evaluate_entry(c, T0 + offset, spot, 0.001, books, FEE, Config) == (None, why)
 
 
 # ---- ciclo paper ----
@@ -181,18 +166,16 @@ def test_cycle_disabled():
     assert cyc.run_btc15m_cycle(Cfg, FakeDB(), FakeClient(_event()), FakeSpot(), now=_now())["status"] == "disabled"
 
 
-def test_cycle_opens_signal_when_edge():
+def test_cycle_opens_signal_and_keeps_shadow():
     db = FakeDB()
-    # precio lejos del strike + ask barato en un lado → edge
-    books = {"tU": {"best_bid": 0.30, "best_ask": 0.33}, "tD": {"best_bid": 0.65, "best_ask": 0.68}}
-    r = cyc.run_btc15m_cycle(
-        Config, db, FakeClient(_event(ptb=85000), books=books), FakeSpot(now=T0 + 400), now=_now(400)
-    )
-    assert r["status"] == "ok"
-    # puede ser 0 si sin edge con params estrictas; si 1, debe haber fila
-    if r.get("new_signals") == 1:
-        assert len(db.get_open_btc15m_signals()) == 1
-        assert db.signals[0]["side"] in ("UP", "DOWN")
+    db.shadow = []
+    db.insert_btc15m_shadow = db.shadow.append
+    books = {"tU": {"best_bid": 0.78, "best_ask": 0.80}, "tD": {"best_bid": 0.19, "best_ask": 0.22}}
+    client = FakeClient(_event(ptb=85000), books=books)
+    r = cyc.run_btc15m_cycle(Config, db, client, FakeSpot(now=T0 + 500), now=_now(500))
+    assert r["new_signals"] == 1 and db.signals[0]["side"] == "UP"
+    r2 = cyc.run_btc15m_cycle(Config, db, client, FakeSpot(now=T0 + 620), now=_now(620))
+    assert r2["new_signals"] == 0 and len(db.shadow) == 2  # se mide aunque ya haya señal
 
 
 def test_cycle_skips_duplicate_slug():

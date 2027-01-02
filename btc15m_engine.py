@@ -6,6 +6,12 @@ Reglas oficiales:
 
 Operación: papel (señales + equity del módulo `btc15m`), comprar al ask y mantener
 hasta la resolución oficial. Sin scalping en tiempo real.
+
+Regla de entrada (02/01/2027, tomada de la estrategia principal "MKx" del robot anterior):
+comprar el lado que va ganando cuando BTC está al menos $20 a su favor, cuesta 70–89¢ y
+faltan 1–9 minutos. El modelo p_up ya NO decide: medido en 646 contratos, el precio del
+mercado acierta más que cualquier mezcla con él. Se sigue guardando para compararlo.
+Con esos datos la regla queda en tablas (ni gana ni pierde); ver tools/medir_btc15m.sql.
 """
 import json
 import math
@@ -14,7 +20,7 @@ from telegram_format import cents, message, money, result
 
 WINDOW_SEC = 900
 SQRT2 = math.sqrt(2.0)
-MODEL_VERSION = "btc15m-manual-v4"
+MODEL_VERSION = "btc15m-favorito-v5"
 
 VOL_FLOOR_BP_MIN = 2.0
 VOL_FLOOR_PER_MIN = VOL_FLOOR_BP_MIN / 1e4
@@ -156,19 +162,28 @@ def mid_of(bid, ask):
     return None
 
 
-def blend_p_up(p_model, mid_up, model_weight=0.6):
-    if p_model is None:
-        return None
-    if mid_up is None or not (0.0 < mid_up < 1.0):
-        return p_model
-    w = float(model_weight)
-    if abs(p_model - mid_up) > 0.25:
-        w = min(w, 0.40)
-    return min(max(w * p_model + (1.0 - w) * mid_up, P_FLOOR), P_CEIL)
+def _limits(cfg):
+    return {
+        "min_left_s": getattr(cfg, "BTC15M_MIN_LEFT_S", 60),
+        "max_left_s": getattr(cfg, "BTC15M_MAX_LEFT_S", 540),
+        "min_dist_usd": getattr(cfg, "BTC15M_MIN_DIST_USD", 20.0),
+        "min_price": getattr(cfg, "BTC15M_MIN_PRICE", 0.70),
+        "max_price": getattr(cfg, "BTC15M_MAX_PRICE", 0.89),
+        "max_spread": getattr(cfg, "BTC15M_MAX_SPREAD", 0.05),
+    }
+
+
+def _model_p_up(contract, now_ts, spot, sigma_min, cfg):
+    """Solo informativo: se guarda para poder compararlo con el mercado."""
+    return p_up(
+        spot, contract["price_to_beat"], sigma_min / math.sqrt(60.0), contract["t_end"] - now_ts,
+        getattr(cfg, "BTC15M_VOL_MULT", 1.3),
+        getattr(cfg, "BTC15M_P_FLOOR", P_FLOOR), getattr(cfg, "BTC15M_P_CEIL", P_CEIL),
+    )
 
 
 def evaluate_entry(contract, now_ts, spot, sigma_min, books, fee, cfg):
-    """Elige el mejor lado (UP o DOWN) para comprar al ask y mantener hasta resolver.
+    """Compra al ask el lado que va ganando, si cumple la regla; se mantiene hasta resolver.
 
     Devuelve (candidato_dict | None, motivo_descarte | None).
     """
@@ -176,116 +191,52 @@ def evaluate_entry(contract, now_ts, spot, sigma_min, books, fee, cfg):
         return None, "sin_price_to_beat"
     if not sigma_min or sigma_min <= 0:
         return None, "sin_volatilidad"
+    lim = _limits(cfg)
     remaining = contract["t_end"] - now_ts
-    elapsed = now_ts - contract["t_start"]
-    min_left = getattr(cfg, "BTC15M_MIN_LEFT_S", 180)
-    max_left = getattr(cfg, "BTC15M_MAX_LEFT_S", 720)
-    if remaining < min_left or remaining > max_left:
+    if remaining < lim["min_left_s"] or remaining > lim["max_left_s"]:
         return None, "ventana_de_tiempo"
-    if elapsed < getattr(cfg, "BTC15M_MIN_ELAPSED_S", 60):
-        return None, "muy_temprano"
+    dist = spot - contract["price_to_beat"]
+    if abs(dist) < lim["min_dist_usd"]:
+        return None, "btc_cerca"
 
-    sigma_s = sigma_min / math.sqrt(60.0)
-    vol_mult = getattr(cfg, "BTC15M_VOL_MULT", 1.3)
-    p_model = p_up(
-        spot, contract["price_to_beat"], sigma_s, remaining, vol_mult,
-        getattr(cfg, "BTC15M_P_FLOOR", P_FLOOR), getattr(cfg, "BTC15M_P_CEIL", P_CEIL),
-    )
-    if p_model is None:
-        return None, "sin_probabilidad"
+    side = "UP" if dist > 0 else "DOWN"
+    book = (books or {}).get("up" if side == "UP" else "down") or {}
+    ask, bid = book.get("best_ask"), book.get("best_bid")
+    if ask is None or not (lim["min_price"] <= ask <= lim["max_price"]):
+        return None, "precio_fuera_rango"
+    if bid is not None and (ask - bid) > lim["max_spread"]:
+        return None, "spread_alto"
 
-    up_book = (books or {}).get("up") or {}
-    dn_book = (books or {}).get("down") or {}
-    mid_u = mid_of(up_book.get("best_bid"), up_book.get("best_ask"))
-    p_blended = blend_p_up(p_model, mid_u, getattr(cfg, "BTC15M_MODEL_WEIGHT", 0.6))
-
-    rate = (fee or {}).get("rate")
-    exp = (fee or {}).get("exponent") or 1.0
-    min_price = getattr(cfg, "BTC15M_MIN_PRICE", 0.15)
-    max_price = getattr(cfg, "BTC15M_MAX_PRICE", 0.85)
-    max_spread = getattr(cfg, "BTC15M_MAX_SPREAD", 0.05)
-    min_ev = getattr(cfg, "BTC15M_MIN_EV_NET", 0.04)
-
-    best = None
-    for side, p_side, book, token in (
-        ("UP", p_blended, up_book, contract["token_up"]),
-        ("DOWN", 1.0 - p_blended if p_blended is not None else None, dn_book, contract["token_down"]),
-    ):
-        if p_side is None:
-            continue
-        ask = book.get("best_ask")
-        bid = book.get("best_bid")
-        if ask is None or not (min_price <= ask <= max_price):
-            continue
-        if bid is not None and (ask - bid) > max_spread:
-            continue
-        fee = fee_ps(ask, rate, exp) or 0.0
-        eff = ask + fee
-        ev = p_side - eff  # EV por contrato (pago $1 si gana)
-        # Umbral EV: manual usa buffer extra (lag de ejecución humana)
-        min_ev_use = min_ev
-        if getattr(cfg, "BTC15M_MANUAL_MODE", False):
-            min_ev_use = max(min_ev, float(getattr(cfg, "BTC15M_MIN_EV_MANUAL", 0.035)))
-        if ev < min_ev_use:
-            continue
-        min_prob = float(getattr(cfg, "BTC15M_MIN_PROB", 0.0) or 0.0)
-        if p_side < min_prob:
-            continue
-        # No pelear demasiado al mid (el robot empírico castiga divergencias grandes)
-        max_div = float(getattr(cfg, "BTC15M_MAX_DIVERGENCE", 0.25) or 0.25)
-        if mid_u is not None and abs(p_model - mid_u) > max_div:
-            continue
-        # Spot debe estar del lado de la señal (UP: S>=K, DOWN: S<K) si se exige
-        if getattr(cfg, "BTC15M_REQUIRE_SPOT_AGREE", False):
-            K = contract["price_to_beat"]
-            if side == "UP" and spot < K:
-                continue
-            if side == "DOWN" and spot >= K:
-                continue
-        if best is None or ev > best["ev_net"]:
-            # Tier de confianza para el humano
-            tier = "C"
-            if ev >= float(getattr(cfg, "BTC15M_TIER_A_EV", 0.10)) and p_side >= float(getattr(cfg, "BTC15M_TIER_A_PROB", 0.65)):
-                tier = "A"
-            elif ev >= min_ev_use + 0.02 and p_side >= (min_prob + 0.04 if min_prob else 0.55):
-                tier = "B"
-            best = {
-                "slug": contract["slug"],
-                "condition_id": contract.get("condition_id"),
-                "token_id": token,
-                "side": side,
-                "direction": side,
-                "my_prob": round(p_side, 4),
-                "model_p_up": round(p_model, 4),
-                "blended_p_up": round(p_blended, 4) if p_blended is not None else None,
-                "market_price": round(ask, 4),
-                "fee_per_share": round(fee, 5),
-                "eff_price": round(eff, 5),
-                "ev_net": round(ev, 4),
-                "bid": bid,
-                "ask": ask,
-                "spot": spot,
-                "price_to_beat": contract["price_to_beat"],
-                "sigma_min": sigma_min,
-                "remaining_s": round(remaining, 1),
-                "t_start": contract["t_start"],
-                "t_end": contract["t_end"],
-                "close_time": contract["t_end"],
-                "model_version": MODEL_VERSION,
-                "resolution": "chainlink_btc_usd_twap_60s",
-                "confidence_tier": tier,
-                "manual": bool(getattr(cfg, "BTC15M_MANUAL_MODE", False)),
-            }
-    if best is None:
-        return None, "sin_edge"
-    # Ventana temporal más estricta en modo manual (tiempo para comprar a mano)
-    if getattr(cfg, "BTC15M_MANUAL_MODE", False):
-        ml = float(getattr(cfg, "BTC15M_MIN_LEFT_MANUAL_S", 210))
-        xl = float(getattr(cfg, "BTC15M_MAX_LEFT_MANUAL_S", 720))
-        if remaining < ml or remaining > xl:
-            return None, "ventana_manual"
-    return best, None
-
+    p_model = _model_p_up(contract, now_ts, spot, sigma_min, cfg)
+    # Probabilidad = la que dice el mercado (punto medio), no la del modelo.
+    prob = mid_of(bid, ask) or ask
+    fee_v = fee_ps(ask, (fee or {}).get("rate"), (fee or {}).get("exponent") or 1.0) or 0.0
+    eff = ask + fee_v
+    return {
+        "slug": contract["slug"],
+        "condition_id": contract.get("condition_id"),
+        "token_id": contract["token_up" if side == "UP" else "token_down"],
+        "side": side,
+        "direction": side,
+        "my_prob": round(prob, 4),
+        "model_p_up": round(p_model, 4) if p_model is not None else None,
+        "market_price": round(ask, 4),
+        "fee_per_share": round(fee_v, 5),
+        "eff_price": round(eff, 5),
+        "ev_net": round(prob - eff, 4),
+        "bid": bid,
+        "ask": ask,
+        "spot": spot,
+        "price_to_beat": contract["price_to_beat"],
+        "sigma_min": sigma_min,
+        "remaining_s": round(remaining, 1),
+        "t_start": contract["t_start"],
+        "t_end": contract["t_end"],
+        "close_time": contract["t_end"],
+        "model_version": MODEL_VERSION,
+        "resolution": "chainlink_btc_usd_twap_60s",
+        "confidence_tier": None,
+    }, None
 
 
 def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
@@ -296,14 +247,7 @@ def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
     """
     remaining = (contract["t_end"] - now_ts) if contract else None
     elapsed = (now_ts - contract["t_start"]) if contract else None
-    min_left = getattr(cfg, "BTC15M_MIN_LEFT_S", 180)
-    max_left = getattr(cfg, "BTC15M_MAX_LEFT_S", 720)
-    min_elapsed = getattr(cfg, "BTC15M_MIN_ELAPSED_S", 60)
-    min_price = getattr(cfg, "BTC15M_MIN_PRICE", 0.15)
-    max_price = getattr(cfg, "BTC15M_MAX_PRICE", 0.85)
-    max_spread = getattr(cfg, "BTC15M_MAX_SPREAD", 0.05)
-    min_ev = getattr(cfg, "BTC15M_MIN_EV_NET", 0.04)
-
+    lim = _limits(cfg)
     out = {
         "slug": (contract or {}).get("slug"),
         "t_start": (contract or {}).get("t_start"),
@@ -315,7 +259,6 @@ def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
         "sigma_min": round(sigma_min, 6) if sigma_min else None,
         "sigma_bp_min": round(sigma_min * 10000, 2) if sigma_min else None,
         "model_p_up": None,
-        "blended_p_up": None,
         "mid_up": None,
         "mid_down": None,
         "up": None,
@@ -329,15 +272,7 @@ def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
         "skip_reason": None,
         "model_version": MODEL_VERSION,
         "resolution": "chainlink_btc_usd_twap_60s",
-        "thresholds": {
-            "min_left_s": min_left,
-            "max_left_s": max_left,
-            "min_elapsed_s": min_elapsed,
-            "min_ev_net": min_ev,
-            "min_price": min_price,
-            "max_price": max_price,
-            "max_spread": max_spread,
-        },
+        "thresholds": lim,
     }
     if not contract:
         out["skip_reason"] = "sin_contrato"
@@ -352,14 +287,8 @@ def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
         out["skip_reason"] = "sin_tiempo"
         return out
 
-    out["window_ok"] = (remaining >= min_left and remaining <= max_left and elapsed >= min_elapsed)
-
-    sigma_s = sigma_min / math.sqrt(60.0)
-    vol_mult = getattr(cfg, "BTC15M_VOL_MULT", 1.3)
-    p_model = p_up(
-        spot, contract["price_to_beat"], sigma_s, remaining, vol_mult,
-        getattr(cfg, "BTC15M_P_FLOOR", P_FLOOR), getattr(cfg, "BTC15M_P_CEIL", P_CEIL),
-    )
+    out["window_ok"] = lim["min_left_s"] <= remaining <= lim["max_left_s"]
+    p_model = _model_p_up(contract, now_ts, spot, sigma_min, cfg)
     out["model_p_up"] = round(p_model, 4) if p_model is not None else None
 
     up_book = (books or {}).get("up") or {}
@@ -368,49 +297,39 @@ def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
     mid_d = mid_of(dn_book.get("best_bid"), dn_book.get("best_ask"))
     out["mid_up"] = round(mid_u, 4) if mid_u is not None else None
     out["mid_down"] = round(mid_d, 4) if mid_d is not None else None
-    p_blended = blend_p_up(p_model, mid_u, getattr(cfg, "BTC15M_MODEL_WEIGHT", 0.6)) if p_model is not None else None
-    out["blended_p_up"] = round(p_blended, 4) if p_blended is not None else None
 
     rate = (fee or {}).get("rate")
     exp = (fee or {}).get("exponent") or 1.0
+    ahead = spot - contract["price_to_beat"]
 
-    def side_view(side, p_side, book):
-        if p_side is None:
-            return None
+    def side_view(side, prob, book):
         ask = book.get("best_ask")
         bid = book.get("best_bid")
-        fee_v = fee_ps(ask, rate, exp) if ask is not None else None
-        fee_v = fee_v or 0.0
+        fee_v = (fee_ps(ask, rate, exp) if ask is not None else None) or 0.0
         eff = (ask + fee_v) if ask is not None else None
-        ev = (p_side - eff) if (eff is not None) else None
         reasons = []
-        if ask is None:
-            reasons.append("sin_ask")
-        elif not (min_price <= ask <= max_price):
-            reasons.append("precio_fuera_rango")
-        if bid is not None and ask is not None and (ask - bid) > max_spread:
-            reasons.append("spread_alto")
-        if ev is not None and ev < min_ev:
-            reasons.append("ev_bajo")
         if not out["window_ok"]:
-            if remaining < min_left or remaining > max_left:
-                reasons.append("ventana_de_tiempo")
-            if elapsed < min_elapsed:
-                reasons.append("muy_temprano")
+            reasons.append("ventana_de_tiempo")
+        if (ahead if side == "UP" else -ahead) < lim["min_dist_usd"]:
+            reasons.append("btc_cerca")
+        if ask is None or not (lim["min_price"] <= ask <= lim["max_price"]):
+            reasons.append("precio_fuera_rango")
+        elif bid is not None and (ask - bid) > lim["max_spread"]:
+            reasons.append("spread_alto")
         return {
             "side": side,
-            "prob": round(p_side, 4),
+            "prob": round(prob, 4) if prob is not None else None,
             "bid": round(bid, 4) if bid is not None else None,
             "ask": round(ask, 4) if ask is not None else None,
             "fee": round(fee_v, 5),
             "eff_price": round(eff, 5) if eff is not None else None,
-            "ev_net": round(ev, 4) if ev is not None else None,
-            "pass": len(reasons) == 0 and ev is not None and ev >= min_ev,
+            "ev_net": round(prob - eff, 4) if prob is not None and eff is not None else None,
+            "pass": not reasons,
             "blockers": reasons,
         }
 
-    out["up"] = side_view("UP", p_blended, up_book) if p_blended is not None else None
-    out["down"] = side_view("DOWN", (1.0 - p_blended) if p_blended is not None else None, dn_book) if p_blended is not None else None
+    out["up"] = side_view("UP", mid_u, up_book)
+    out["down"] = side_view("DOWN", mid_d, dn_book)
 
     cand, why = evaluate_entry(contract, now_ts, spot, sigma_min, books, fee, cfg)
     if cand:
@@ -423,23 +342,12 @@ def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
         out["gate_label"] = "edge"
     else:
         out["would_trade"] = False
-        out["skip_reason"] = why or "sin_edge"
-        for s in (out["up"], out["down"]):
-            if s and s.get("ev_net") is not None:
-                if out["ev_net"] is None or s["ev_net"] > out["ev_net"]:
-                    out["ev_net"] = s["ev_net"]
-                    out["side"] = s["side"]
-                    out["my_prob"] = s["prob"]
-                    out["market_price"] = s["ask"]
-        reason = out["skip_reason"]
-        if reason in ("ventana_de_tiempo", "muy_temprano"):
-            out["gate_label"] = "fuera_ventana"
-        elif reason == "sin_price_to_beat":
-            out["gate_label"] = "sin_ptb"
-        elif reason in ("sin_volatilidad", "sin_probabilidad"):
-            out["gate_label"] = "datos"
-        else:
-            out["gate_label"] = "sin_edge"
+        out["skip_reason"] = why
+        lead = out["up"] if ahead >= 0 else out["down"]
+        out["side"] = lead["side"]
+        out["market_price"] = lead["ask"]
+        out["my_prob"] = lead["prob"]
+        out["gate_label"] = "fuera_ventana" if why == "ventana_de_tiempo" else "sin_entrada"
     # Book raw for mini-orderbook UI
     out["book_up"] = {
         "bid": up_book.get("best_bid"),
@@ -457,7 +365,7 @@ def diagnose_market(contract, now_ts, spot, sigma_min, books, fee, cfg):
 
 def build_signal_message(c, cfg):
     stake = getattr(cfg, "BTC15M_STAKE_USD", 1.0)
-    manual = c.get("manual") or getattr(cfg, "BTC15M_MANUAL_MODE", False)
+    lim = _limits(cfg)
     side = "sube (UP)" if c["side"] == "UP" else "baja (DOWN)"
     eff = c.get("eff_price") or c["market_price"]
     gain = stake * (1 - eff) / eff if eff else 0
@@ -465,8 +373,8 @@ def build_signal_message(c, cfg):
         "🟢", f"BTC {side}", "BTC 15m",
         f"Compra {c['side']} a {cents(c['market_price'])} · quedan {c['remaining_s'] / 60:.0f} min",
         f"Con {money(stake)}: ganas {money(gain)} o pierdes {money(stake)}",
-        f"Ahora {c['spot']:,.0f} · a superar {c['price_to_beat']:,.0f}",
-        f"No entres si ya cuesta más de {cents(c['market_price'] + 0.03)}." if manual else None,
+        f"BTC va ${abs(c['spot'] - c['price_to_beat']):,.0f} a favor",
+        f"No entres si ya cuesta más de {cents(min(c['market_price'] + 0.03, lim['max_price']))}.",
         f"[Abrir mercado](https://polymarket.com/event/{c['slug']})",
     )
 

@@ -24,6 +24,7 @@ const signed = (v, digits = 1, suffix = "") =>
 
 const SKIP_LABEL = {
   sin_edge: "Sin ventaja neta suficiente",
+  btc_cerca: "BTC está a menos de $20 del precio a superar",
   ventana_de_tiempo: "Fuera de ventana de entrada",
   muy_temprano: "Demasiado pronto en el tramo",
   sin_price_to_beat: "Aún no hay TWAP inicial (price to beat)",
@@ -69,8 +70,8 @@ function buildStatCards(stats) {
     { label: "Señales", value: stats.n },
     { label: "Win rate", value: stats.win_rate != null ? stats.win_rate.toFixed(0) : null, suffix: "%", tone: stats.win_rate >= 55 ? "ok" : stats.win_rate < 45 ? "fail" : undefined },
     { label: "Retorno medio", value: stats.avg_return_pct != null ? signed(stats.avg_return_pct, 1) : null, suffix: "%", tone: stats.avg_return_pct >= 0 ? "ok" : "fail" },
-    { label: "EV prometido", value: stats.avg_ev_promised_pct != null ? signed(stats.avg_ev_promised_pct, 1) : null, suffix: "%" },
-    { label: "Real − prometido", value: gap != null ? signed(gap, 1) : null, suffix: "%", tone: gap == null ? undefined : gap >= 0 ? "ok" : "fail", info: "Si queda negativo de forma sostenida, el modelo no tiene ventaja real." },
+    { label: "Esperado por el mercado", value: stats.avg_ev_promised_pct != null ? signed(stats.avg_ev_promised_pct, 1) : null, suffix: "%" },
+    { label: "Real − prometido", value: gap != null ? signed(gap, 1) : null, suffix: "%", tone: gap == null ? undefined : gap >= 0 ? "ok" : "fail", info: "Compara lo ganado con lo que decía el precio del mercado al comprar. Negativo de forma sostenida = se está perdiendo." },
     { label: "PnL $", value: stats.pnl_total != null ? signed(stats.pnl_total, 2) : null, tone: stats.pnl_total >= 0 ? "ok" : "fail" },
     { label: "Brier", value: stats.brier_score != null ? stats.brier_score.toFixed(3) : null, info: "Más bajo = mejor calibración de la probabilidad." },
     { label: "Log-loss", value: stats.log_loss != null ? stats.log_loss.toFixed(3) : null },
@@ -345,7 +346,6 @@ function LiveEvalCard({ onOpenSignal }) {
         />
         <RowField label="σ / min" value={live?.sigma_bp_min != null ? `${live.sigma_bp_min} bp` : "—"} />
         <RowField label="P(UP) modelo" value={fmtPct(live?.model_p_up)} />
-        <RowField label="P(UP) mezclada" value={fmtPct(live?.blended_p_up)} />
         <RowField label="Mid UP / DOWN" value={`${fmtPct(live?.mid_up, 0)} / ${fmtPct(live?.mid_down, 0)}`} />
       </div>
 
@@ -384,8 +384,8 @@ function LiveEvalCard({ onOpenSignal }) {
           if (!s) return null;
           return (
             <div key={k}>
-              <strong>{s.side}</strong> · p {fmtPct(s.prob)} · ask {fmtCents(s.ask, 0)} · EV {fmtCents(s.ev_net)}
-              {s.pass ? <span className="ok"> · pasa</span> : s.blockers?.[0] ? ` · ${s.blockers[0]}` : ""}
+              <strong>{s.side === "UP" ? "Sube" : "Baja"}</strong>: cuesta {fmtCents(s.ask, 0)}
+              {s.pass ? <span className="ok"> · pasa</span> : s.blockers?.[0] ? ` · ${SKIP_LABEL[s.blockers[0]] || s.blockers[0]}` : ""}
             </div>
           );
         })}
@@ -558,12 +558,15 @@ export default function Btc15mTab({ data }) {
           </a>
           . Hold hasta resolución oficial.
         </p>
+        <p className="card-subtitle">
+          El bot compra el lado que va ganando si BTC está al menos $20 a favor, cuesta entre 70¢ y 89¢ y faltan de 1 a 9 minutos.
+        </p>
       </div>
 
           <WindowSelect byWindow={byWindow} value={selectedWindow} onChange={setSelectedWindow} />
           <PerformanceCard
             title={`Detalle por periodo${selectedWin ? ` · ${selectedWin.label}` : ""}`}
-            subtitle="Por periodo. Retorno por dólar apostado. «Real − prometido» negativo de forma sostenida = sin ventaja."
+            subtitle="Por periodo. Retorno por dólar apostado. «Real − prometido» negativo de forma sostenida = se está perdiendo."
             emptyMessage="Sin señales resueltas todavía — las métricas aparecen al liquidar los primeros contratos de 15 min."
             statCards={buildStatCards(stats)}
           />
