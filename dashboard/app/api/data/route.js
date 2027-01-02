@@ -967,13 +967,30 @@ async function buildPayload() {
     const resolvedSignalsCore = resolvedSignals.filter((r) => !EXCLUDED_CATEGORIES.includes(categorize(r.question)));
 
     // NUEVO (01/01/2027): stats paper vs live (columna is_paper).
-    // is_paper=0 → live; cualquier otro valor (1, null en filas viejas) → paper/legacy.
-    const resolvedPaper = resolvedSignalsCore.filter((r) => r.is_paper !== 0 && r.is_paper !== false);
-    const resolvedLive = resolvedSignalsCore.filter((r) => r.is_paper === 0 || r.is_paper === false);
+    // is_paper=0 / "0" / false → live; resto (1, "1", null, undefined) → paper/legacy.
+    // Importante: Postgres/JSON a veces devuelve strings; === 0 solo no alcanza.
+    const isLiveSignal = (r) => {
+      const v = r.is_paper;
+      return v === 0 || v === false || v === "0";
+    };
+    const resolvedPaper = resolvedSignalsCore.filter((r) => !isLiveSignal(r));
+    const resolvedLive = resolvedSignalsCore.filter((r) => isLiveSignal(r));
+    const resolvedPaperAll = resolvedSignals.filter((r) => !isLiveSignal(r));
+    const resolvedLiveAll = resolvedSignals.filter((r) => isLiveSignal(r));
     const polymarketStatsByMode = {
       paper: computePolymarketStats(resolvedPaper),
       live: computePolymarketStats(resolvedLive),
       all: computePolymarketStats(resolvedSignalsCore),
+    };
+    const polymarketStatsByCategoryByMode = {
+      paper: computePolymarketStatsByCategory(resolvedPaperAll),
+      live: computePolymarketStatsByCategory(resolvedLiveAll),
+      all: computePolymarketStatsByCategory(resolvedSignals),
+    };
+    const polymarketStatsByConfidenceByMode = {
+      paper: computePolymarketStatsByConfidence(resolvedPaper),
+      live: computePolymarketStatsByConfidence(resolvedLive),
+      all: computePolymarketStatsByConfidence(resolvedSignalsCore),
     };
 
     // FIX (06/09/2026): EXCLUDED_CATEGORIES solo se aplicaba al indicador
@@ -1067,6 +1084,14 @@ async function buildPayload() {
         : computePolymarketStats(resolvedSignals),
       polymarket_excluded_categories: EXCLUDED_CATEGORIES,
       polymarket_stats_by_category: computePolymarketStatsByCategory(resolvedSignals),
+      // NUEVO (01/01/2027): desgloses filtrados por modo para que el dashboard
+      // no muestre métricas paper al elegir Live (y viceversa).
+      polymarket_stats_by_category_by_mode: polymarketResolvedRes.error
+        ? { paper: {}, live: {}, all: {} }
+        : polymarketStatsByCategoryByMode,
+      polymarket_stats_by_confidence_by_mode: polymarketResolvedRes.error
+        ? { paper: {}, live: {}, all: {} }
+        : polymarketStatsByConfidenceByMode,
       polymarket_open: polymarketOpenRows,
       polymarket_resolved: resolvedSignalsWithCategory.slice(0, 20),
       indicators: indicatorsRes.error ? [] : Object.values(latestIndicatorsBySymbol),

@@ -3,12 +3,13 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { DimensionTable, EquityCard, GLOSSARY, Glossary, PerformanceCard, PlainSummary, RowCarousel, RowField, WithIcons, directionLabel, formatDateTime, formatMoney, formatPnlDollars, parseTs } from "../shared";
 
-// NUEVO (01/01/2027): paper vs live — is_paper=0 → live; 1/true → paper;
-// null/undefined → señal legacy (solo alerta, sin ejecución). El filtro
-// "paper" incluye paper + legacy para no esconder historial viejo.
+// NUEVO (01/01/2027): paper vs live — is_paper=0/"0"/false → live;
+// 1/"1"/true → paper; null/undefined → legacy (solo alerta).
+// Postgres/JSON a veces serializa enteros como string; hay que aceptar ambos.
 function rowMode(r) {
-  if (r.is_paper === 0 || r.is_paper === false) return "live";
-  if (r.is_paper === 1 || r.is_paper === true) return "paper";
+  const v = r.is_paper;
+  if (v === 0 || v === false || v === "0") return "live";
+  if (v === 1 || v === true || v === "1") return "paper";
   return "legacy";
 }
 
@@ -19,6 +20,8 @@ function matchesModeFilter(r, modeFilter) {
   // paper: paper real + legacy (señales sin stake de antes de la Fase 1)
   return m === "paper" || m === "legacy";
 }
+
+const EMPTY_STATS = { n: 0, win_rate: null, avg_return_pct: null, expectancy_r: null, profit_factor: null };
 
 function modeBadge(r) {
   const m = rowMode(r);
@@ -325,22 +328,40 @@ export default function PolymarketTab({ data }) {
     [data.polymarket_resolved, modeFilter],
   );
 
-  // Stats del resumen: si el API mandó desglose por modo, usarlo; si no,
-  // recalcular sobre el historial reciente filtrado (aprox. últimas 20).
+  // Stats del resumen: NUNCA reutilizar stats globales al filtrar paper/live
+  // (antes, si faltaba by_mode, se veían métricas paper al elegir Live).
   const modeStatsFromApi = data.polymarket_stats_by_mode;
   const filteredStats = useMemo(() => {
     if (modeFilter === "all") {
-      return selected?.stats || data.polymarket_stats;
+      return selected?.stats || data.polymarket_stats || EMPTY_STATS;
     }
-    if (modeStatsFromApi) {
-      const key = modeFilter === "live" ? "live" : "paper";
-      return modeStatsFromApi[key] || { n: 0, win_rate: null, avg_return_pct: null, expectancy_r: null };
+    const key = modeFilter === "live" ? "live" : "paper";
+    if (modeStatsFromApi && modeStatsFromApi[key]) {
+      return modeStatsFromApi[key];
     }
+    // Fallback: solo sobre filas ya filtradas (historial reciente).
     return computeLocalPolymarketStats(resolvedFiltered);
   }, [modeFilter, modeStatsFromApi, selected, data.polymarket_stats, resolvedFiltered]);
 
+  const categoryByMode = data.polymarket_stats_by_category_by_mode;
+  const confidenceByMode = data.polymarket_stats_by_confidence_by_mode;
+  const filteredCategoryStats = useMemo(() => {
+    if (modeFilter === "all") return data.polymarket_stats_by_category || {};
+    if (categoryByMode && categoryByMode[modeFilter]) return categoryByMode[modeFilter];
+    // Sin desglose por modo del API: no inventar con datos globales (evita
+    // mostrar paper en Live). Vacío hasta que haya datos del modo.
+    return modeFilter === "live" ? {} : (data.polymarket_stats_by_category || {});
+  }, [modeFilter, categoryByMode, data.polymarket_stats_by_category]);
+
+  const filteredConfidenceStats = useMemo(() => {
+    if (modeFilter === "all") return data.polymarket_stats_by_confidence || {};
+    if (confidenceByMode && confidenceByMode[modeFilter]) return confidenceByMode[modeFilter];
+    return modeFilter === "live" ? {} : (data.polymarket_stats_by_confidence || {});
+  }, [modeFilter, confidenceByMode, data.polymarket_stats_by_confidence]);
+
   const modeLabel =
     modeFilter === "paper" ? "Paper" : modeFilter === "live" ? "Live" : "Todos";
+  const hasLiveData = (modeStatsFromApi?.live?.n || 0) > 0 || openFiltered.some((r) => rowMode(r) === "live") || resolvedFiltered.some((r) => rowMode(r) === "live");
 
   return (
     <>
@@ -406,19 +427,40 @@ export default function PolymarketTab({ data }) {
         </p>
       )}
       <div className="card">
-        <h2>Rendimiento por categoría</h2>
-        <p className="card-subtitle">Categorías activas (todas las resoluciones; el filtro de modo no aplica aún a este desglose). Las excluidas se pueden mostrar con el botón de abajo.</p>
-        <PolymarketCategoryTable byCategory={data.polymarket_stats_by_category} excludedCategories={excluded} />
+        <h2>Rendimiento por categoría {modeFilter !== "all" ? `(${modeLabel})` : ""}</h2>
+        <p className="card-subtitle">
+          {modeFilter === "live" && !hasLiveData
+            ? "Sin operaciones live todavía — este desglose se llena cuando haya cierres con is_paper=0."
+            : "Categorías del modo seleccionado. Las excluidas por bajo desempeño se pueden mostrar con el botón de abajo."}
+        </p>
+        <PolymarketCategoryTable byCategory={filteredCategoryStats} excludedCategories={excluded} />
       </div>
       <div className="card">
-        <h2>Rendimiento por confianza</h2>
-        <p className="card-subtitle">Confianza 1–5 asignada por el motor a cada señal; sirve para ver si un valor más alto predice mejor resultado. No es una probabilidad calculada.</p>
-        <DimensionTable byDimension={data.polymarket_stats_by_confidence} dimensionLabel="Confianza"
-          emptyMessage="Todavía no hay señales resueltas con confianza registrada para desglosar." />
+        <h2>Rendimiento por confianza {modeFilter !== "all" ? `(${modeLabel})` : ""}</h2>
+        <p className="card-subtitle">
+          {modeFilter === "live" && !hasLiveData
+            ? "Sin operaciones live todavía."
+            : "Confianza 1–5 asignada por el motor; sirve para ver si un valor más alto predice mejor resultado."}
+        </p>
+        <DimensionTable byDimension={filteredConfidenceStats} dimensionLabel="Confianza"
+          emptyMessage={modeFilter === "live"
+            ? "Sin señales live resueltas con confianza registrada."
+            : "Todavía no hay señales resueltas con confianza registrada para desglosar."} />
       </div>
-      <EquityCard title="Equity — Polymarket"
-        subtitle="Evolución del capital simulado del módulo (serie histórica compartida)."
-        points={data.equity_polymarket} />
+      {modeFilter === "live" && !hasLiveData ? (
+        <div className="card">
+          <h2>Equity — Live</h2>
+          <p className="empty">Todavía no hay equity live. La serie actual del módulo es de paper/simulación; se separará cuando haya operaciones reales.</p>
+        </div>
+      ) : (
+        <EquityCard
+          title={modeFilter === "live" ? "Equity — Polymarket (serie actual)" : "Equity — Polymarket"}
+          subtitle={modeFilter === "live"
+            ? "Aún no hay serie de equity solo-live; esto es la curva histórica del módulo (mayoría paper)."
+            : "Evolución del capital simulado del módulo."}
+          points={modeFilter === "live" ? [] : data.equity_polymarket}
+        />
+      )}
       <div className="card">
         <h2>Señales abiertas ({openFiltered.length}{modeFilter !== "all" ? ` · ${modeLabel}` : ""})</h2>
         <p className="card-subtitle">Mercados de predicción que el bot encontró y todavía no se resolvieron.</p>
