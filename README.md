@@ -82,7 +82,7 @@ solo corre una vez al día. Usa minutos distintos para que no arranquen todos a 
 | `/api/manage_positions` | 5 min | `4-59/5 * * * *` |
 | `/api/polymarket_cycle` | 10 min | `7,17,27,37,47,57 * * * *` |
 | `/api/polymarket_resolve` | 30 min | `12,42 * * * *` |
-| `/api/btc15m_cycle` | 2 min | `*/2 * * * *` |
+| `/api/btc15m_cycle` | 1 min | `* * * * *` |
 | `/api/btc15m_resolve` | 5 min | `3-59/5 * * * *` |
 | `/api/mlb_cycle` | 30 min | `2,32 * * * *` |
 | `/api/mlb_track_results` | 60 min | `16 * * * *` |
