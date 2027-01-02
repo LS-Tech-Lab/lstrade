@@ -796,7 +796,7 @@ const EQUITY_RESET_TS = "2026-09-27T21:21:35.472496+00:00";
 // (tras el fix de MAX_LOSS_R). Mismo mapa que Config.EQUITY_RESET_TS_BY_MODULE
 // en config.py -- actualizar ambos en cada reset.
 const EQUITY_RESET_TS_BY_MODULE = {
-  polymarket: "2027-01-02T12:17:18.588438+00:00", // reset 02/01/2027
+  polymarket: "2027-01-02T02:37:00+00:00", // reset 02/01/2027
   crypto: CRYPTO_BASE_RESET_TS, // reset 03/10/2026; el botón "Reiniciar bot" puede moverlo vía bot_state (ver lib/equityReset.mjs)
 };
 const resetTsFor = (module) => EQUITY_RESET_TS_BY_MODULE[module] || EQUITY_RESET_TS;
