@@ -187,6 +187,8 @@ class Config:
     CRYPTO_MIN_SCORE = _float("CRYPTO_MIN_SCORE", 0.035)
     # REVERSION suele ser ruido en 1h; off por defecto mejora acierto
     CRYPTO_ALLOW_REVERSION = _bool("CRYPTO_ALLOW_REVERSION", False)
+    # 02/01/2027: RUPTURA sumaba -15R en 43 operaciones cerradas.
+    CRYPTO_ALLOW_RUPTURA = _bool("CRYPTO_ALLOW_RUPTURA", False)
     CRYPTO_MIN_VOLUME_RATIO = _float("CRYPTO_MIN_VOLUME_RATIO", 1.0)
 
     # NUEVO (08/09/2026): antes hardcodeado en position_manager.py -- el

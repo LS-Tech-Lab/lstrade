@@ -8,12 +8,16 @@ Resolución: Chainlink BTC/USD TWAP 60s (reglas Polymarket).
 Kalshi no se usa.
 """
 import logging
+import random
+import time
 from datetime import datetime, timezone
 
 from btc15m_engine import (
     MODEL_VERSION, window_start, slug_for, parse_event, evaluate_entry,
     diagnose_market, realized_sigma_per_min, build_signal_message, build_result_message,
 )
+
+from resolution_health import check_resolution_health
 
 log = logging.getLogger("btc15m_cycle")
 MODULE = "btc15m"
@@ -71,7 +75,7 @@ def _log_shadow(db, contract, spot_px, sigma, books, fee, diag, config):
         }
         db.insert_btc15m_shadow(row)
     except Exception as e:
-        log.debug(f"shadow log: {e}")
+        log.warning(f"shadow log: {e}")
 
 
 
@@ -162,7 +166,7 @@ def run_btc15m_cycle(config, db, client, spot, notifier=None, now=None):
         diag = diagnose_market(contract, t, series[-1], sigma, books, fee, config)
         _log_shadow(db, contract, series[-1], sigma, books, fee, diag, config)
     except Exception as e:
-        log.debug(f"diagnose/shadow: {e}")
+        log.warning(f"diagnose/shadow: {e}")
     if cand is None:
         _bump_skip(db, why or "sin_edge")
         return {
@@ -367,6 +371,35 @@ def run_btc15m_status(config, db, client, spot, now=None):
     return base
 
 
+def _resolve_shadow(db, client, now_ts, newest=5, backlog=10, budget_s=6.0):
+    """Anota el resultado oficial en btc15m_shadow. Nunca borra filas.
+
+    Procesa los contratos más recientes y una muestra al azar del atraso, para que
+    contratos sin resultado no bloqueen la cola.
+    """
+    pending = db.get_btc15m_unresolved(now_ts - 60)
+    if not pending:
+        return 0
+    pending = pending[::-1]  # más recientes primero
+    rest = pending[newest:]
+    batch = pending[:newest] + random.sample(rest, min(backlog, len(rest)))
+    done, start = 0, time.monotonic()
+    for slug, _t_end in batch:
+        if time.monotonic() - start > budget_s:
+            break
+        try:
+            t0 = int(slug.rsplit("-", 1)[1])
+            ev = _fetch_event(client, slug, timeout=4)
+            c = parse_event(ev, t0) if ev else None
+            side = c.get("winning_outcome") if c else None
+            if side in ("UP", "DOWN"):
+                db.resolve_btc15m_slug(slug, 1 if side == "UP" else 0)
+                done += 1
+        except Exception as e:
+            log.warning(f"shadow resolve {slug}: {e}")
+    return done
+
+
 def run_btc15m_resolve(config, db, client, notifier=None, now=None):
     if not getattr(config, "BTC15M_ENABLED", False):
         return {"status": "disabled"}
@@ -431,6 +464,13 @@ def run_btc15m_resolve(config, db, client, notifier=None, now=None):
             except Exception as e:
                 log.warning(f"btc15m: aviso resolución falló: {e}")
 
+    try:
+        shadow_resolved = _resolve_shadow(db, client, t)
+    except Exception as e:
+        shadow_resolved = 0
+        log.warning(f"shadow resolve: {e}")
+    check_resolution_health(db, notifier, now)
+
     return {
         "status": "ok",
         "venue": "polymarket",
@@ -438,4 +478,5 @@ def run_btc15m_resolve(config, db, client, notifier=None, now=None):
         "pending": still_open,
         "void_or_error": errors,
         "details": resolved,
+        "shadow_resolved": shadow_resolved,
     }

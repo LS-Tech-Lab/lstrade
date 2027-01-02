@@ -1098,7 +1098,7 @@ class SupabaseDatabase:
 
     def get_btc15m_unresolved(self, before_ts):
         """[(slug, t_end)] de contratos ya terminados (t_end < before_ts) con filas sin resultado."""
-        res = _with_retry(lambda: self.client.table("btc15m_shadow").select("slug,t_end").is_("y", "null").lt("t_end", int(before_ts)).execute())
+        res = _with_retry(lambda: self.client.table("btc15m_shadow").select("slug,t_end").is_("y", "null").lt("t_end", int(before_ts)).order("t_end", desc=True).limit(1000).execute())
         seen = {}
         for r in res.data or []:
             seen[r["slug"]] = r["t_end"]

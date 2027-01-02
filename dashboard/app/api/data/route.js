@@ -981,9 +981,11 @@ async function buildPayload() {
       const v = r.is_paper;
       return v === 0 || v === false || v === "0";
     };
-    const resolvedPaper = resolvedSignalsCore.filter((r) => !isLiveSignal(r) && !isUnfilled(r));
+    // Las filas sin execution_mode son anteriores al paper con fills (02/01/2027).
+    const isLegacy = (r) => !r.execution_mode;
+    const resolvedPaper = resolvedSignalsCore.filter((r) => !isLiveSignal(r) && !isUnfilled(r) && !isLegacy(r));
     const resolvedLive = resolvedSignalsCore.filter((r) => isLiveSignal(r));
-    const resolvedPaperAll = resolvedSignals.filter((r) => !isLiveSignal(r) && !isUnfilled(r));
+    const resolvedPaperAll = resolvedSignals.filter((r) => !isLiveSignal(r) && !isUnfilled(r) && !isLegacy(r));
     const resolvedLiveAll = resolvedSignals.filter((r) => isLiveSignal(r));
     const polymarketStatsByMode = {
       paper: computePolymarketStats(resolvedPaper),

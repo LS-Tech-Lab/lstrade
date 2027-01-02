@@ -119,13 +119,15 @@ def evaluate_crypto_setup(
     mad_limit=DEFAULT_MAD_LIMIT,
     allow_reversion=False,
     min_volume_ratio=1.0,
+    allow_ruptura=True,
 ):
     """
     Evalúa un setup cripto. Devuelve (señal|None, motivo|None, diag:dict).
 
     motivo no-None implica señal None. diag siempre aporta contexto (panel / auditor).
     """
-    diag = {"n_candles": len(candles) if candles else 0, "_allow_reversion": bool(allow_reversion)}
+    diag = {"n_candles": len(candles) if candles else 0, "_allow_reversion": bool(allow_reversion),
+            "_allow_ruptura": bool(allow_ruptura)}
 
     if not candles or len(candles) < 30:
         return None, "pocas_velas", diag
@@ -222,6 +224,8 @@ def evaluate_crypto_setup(
     allow_rev = diag.get("_allow_reversion", False)
     if setup_type == "REVERSION" and not allow_rev:
         return None, "reversion_desactivada", diag
+    if setup_type == "RUPTURA" and not diag.get("_allow_ruptura", True):
+        return None, "ruptura_desactivada", diag
     # Si está desalineado y NO es reversión permitida, fuera
     if diag.get("trend_desalineado") and setup_type != "REVERSION":
         return None, "tendencia_desalineada", diag
