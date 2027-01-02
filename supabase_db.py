@@ -1030,7 +1030,41 @@ class SupabaseDatabase:
         }).eq("id", signal_id).is_("outcome", "null").execute())
         return bool(res.data)
 
+    # ── Binance Prediction BTC 15m paper (Fase 1) ──────────────────────
+    def insert_bn15m_signal(self, row):
+        try:
+            res = _with_retry(lambda: self.client.table("bn15m_signals").insert(row).execute())
+            return (res.data or [True])[0]
+        except Exception as e:
+            msg = str(e).lower()
+            if "duplicate" in msg or "unique" in msg:
+                return None
+            raise
 
+    def get_open_bn15m_signals(self):
+        res = _with_retry(
+            lambda: self.client.table("bn15m_signals")
+            .select("*")
+            .is_("outcome", "null")
+            .order("ts_signaled", desc=False)
+            .execute()
+        )
+        return res.data or []
+
+    def resolve_bn15m_signal(self, signal_id, outcome, pnl_dollars=None, final_price=None):
+        payload = {"outcome": outcome, "ts_resolved": _now_iso()}
+        if pnl_dollars is not None:
+            payload["pnl_dollars"] = pnl_dollars
+        if final_price is not None:
+            payload["final_price"] = final_price
+        res = _with_retry(
+            lambda: self.client.table("bn15m_signals")
+            .update(payload)
+            .eq("id", signal_id)
+            .is_("outcome", "null")
+            .execute()
+        )
+        return bool(res.data)
 
     def get_btc15m_last_shadow_ts(self, slug):
         """Epoch (s) de la última fila de ese contrato, o None."""

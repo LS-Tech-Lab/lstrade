@@ -580,6 +580,10 @@ class Database:
     def get_btc15m_last_shadow_ts(self, slug): return None
     def get_btc15m_unresolved(self, before_ts): return []
     def resolve_btc15m_slug(self, slug, y, expired=False): return None
+    # Binance 15m paper: solo Supabase en prod
+    def insert_bn15m_signal(self, row): return None
+    def get_open_bn15m_signals(self): return []
+    def resolve_bn15m_signal(self, signal_id, outcome, pnl_dollars=None, final_price=None): return False
 
     def record_polymarket_signal(
         self,

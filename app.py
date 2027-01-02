@@ -918,6 +918,54 @@ async def btc15m_status_get(request: Request):
         return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
 
 
+# ────────────────────────────────────────────────────────────────────
+# Binance Prediction BTC Up/Down 15m — PAPER Fase 1 (sin órdenes reales).
+# Crons Bearer CRON_SECRET:
+#   /api/binance15m_cycle    -> cada 2 min
+#   /api/binance15m_resolve  -> cada 5 min
+# Requiere BINANCE_API_KEY + BINANCE_API_SECRET + BN15M_ENABLED=true
+# ────────────────────────────────────────────────────────────────────
+def run_binance15m_cycle_job():
+    from binance15m_cycle import run_binance15m_cycle as _bn15m_cycle
+    config = Config
+    db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    return _bn15m_cycle(config, db, SpotFeed(), TelegramNotifier(config))
+
+def run_binance15m_resolve_job():
+    from binance15m_cycle import run_binance15m_resolve as _bn15m_resolve
+    config = Config
+    db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    return _bn15m_resolve(config, db, notifier=TelegramNotifier(config))
+
+def run_binance15m_status_job():
+    from binance15m_cycle import run_binance15m_status as _bn15m_status
+    config = Config
+    db = SupabaseDatabase(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    return _bn15m_status(config, db, SpotFeed())
+
+@app.get("/api/binance15m_cycle")
+async def binance15m_cycle_get(request: Request):
+    return await _kalshi_endpoint(request, run_binance15m_cycle_job)
+
+@app.post("/api/binance15m_cycle")
+async def binance15m_cycle_post(request: Request):
+    return await _kalshi_endpoint(request, run_binance15m_cycle_job)
+
+@app.get("/api/binance15m_resolve")
+async def binance15m_resolve_get(request: Request):
+    return await _kalshi_endpoint(request, run_binance15m_resolve_job)
+
+@app.post("/api/binance15m_resolve")
+async def binance15m_resolve_post(request: Request):
+    return await _kalshi_endpoint(request, run_binance15m_resolve_job)
+
+@app.get("/api/binance15m_status")
+async def binance15m_status_get(request: Request):
+    try:
+        return run_binance15m_status_job()
+    except Exception as e:
+        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+
 
 @app.get("/api/kalshi_cycle")
 async def kalshi_cycle_get(request: Request):
