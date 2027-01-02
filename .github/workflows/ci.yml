@@ -26,7 +26,8 @@ jobs:
       - name: Tests de snapshots resilientes, halt y retención (sin red)
         run: |
           pip install pytest
-          python -m pytest -q test_snapshot_resilience.py
+          python -m pytest -q test_snapshot_resilience.py test_audit_changes_crypto.py test_audit_changes_polymarket.py test_btc15m.py test_crypto_signal_v2.py test_kalshi.py test_polymarket_fees.py test_audit_fixes_0102.py
+          node --test dashboard/test/*.mjs
 
       - name: Test de lógica con datos sintéticos (sin red)
         run: |
@@ -66,9 +67,11 @@ jobs:
           assert sig is not None, 'el motor de señales no detectó nada con una tendencia sintética clara'
           db = Database(':memory:')
           rm = RiskManager(Config, db)
-          risk = rm.check('BTC/USDT', sig, equity=10000)
+          p = sig['price']
+          risk = rm.check('BTC/USDT', sig, equity=10000, ticker={'bid': p * 0.9999, 'ask': p})
           plan = compute_plan(sig, risk, Config) if risk['pass'] else None
           print('Señal:', sig['type'], '| Riesgo OK:', risk['pass'], '| Plan generado:', plan is not None)
+          assert plan is not None, [c for c in risk['checks'] if not c['ok']]
           print('CI OK')
           "
 
