@@ -10,7 +10,6 @@ test("saldo, cambio y total salen del último punto de cada módulo", () => {
   assert.equal(by.cripto.change, -4);
   assert.equal(by.polymarket.balance, 23.5);
   assert.equal(by.btc15m.balance, 10);
-  assert.equal(by.bn15m.balance, null);
   assert.equal(r.total.start, 70);
   assert.ok(Math.abs(r.total.balance - 72.5) < 1e-9);
 });

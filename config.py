@@ -697,29 +697,6 @@ class Config:
     BTC15M_TIER_A_EV = _float("BTC15M_TIER_A_EV", 0.10)
     BTC15M_TIER_A_PROB = _float("BTC15M_TIER_A_PROB", 0.65)
 
-    # NUEVO (01/01/2027): Binance Prediction BTC Up/Down 15m — Fase 1 paper/señales.
-    # Requiere API key firmada para listar mercados. NO envía órdenes (solo paper).
-    BINANCE_API_KEY = os.getenv("BINANCE_API_KEY", "").strip()
-    BINANCE_API_SECRET = os.getenv("BINANCE_API_SECRET", "").strip()
-    BN15M_ENABLED = _bool("BN15M_ENABLED", False)  # off hasta configurar keys
-    BN15M_STAKE_USD = _float("BN15M_STAKE_USD", 1.0)
-    BN15M_MAX_OPEN = _int("BN15M_MAX_OPEN", 3)
-    BN15M_MIN_EV_NET = _float("BN15M_MIN_EV_NET", 0.03)
-    BN15M_MIN_PRICE = _float("BN15M_MIN_PRICE", 0.15)
-    BN15M_MAX_PRICE = _float("BN15M_MAX_PRICE", 0.85)
-    BN15M_MAX_SPREAD = _float("BN15M_MAX_SPREAD", 0.06)
-    BN15M_MIN_LEFT_S = _float("BN15M_MIN_LEFT_S", 180)
-    BN15M_MAX_LEFT_S = _float("BN15M_MAX_LEFT_S", 720)
-    BN15M_MIN_ELAPSED_S = _float("BN15M_MIN_ELAPSED_S", 60)
-    BN15M_MIN_PROB = _float("BN15M_MIN_PROB", 0.48)
-    BN15M_VOL_MULT = _float("BN15M_VOL_MULT", 1.3)
-    BN15M_MODEL_WEIGHT = _float("BN15M_MODEL_WEIGHT", 0.6)
-    BN15M_P_FLOOR = _float("BN15M_P_FLOOR", 0.02)
-    BN15M_P_CEIL = _float("BN15M_P_CEIL", 0.98)
-    BN15M_REQUIRE_SPOT_AGREE = _bool("BN15M_REQUIRE_SPOT_AGREE", True)
-    BN15M_FEE_RATE = _float("BN15M_FEE_RATE", 0.0)
-    BN15M_NOTIFY = _bool("BN15M_NOTIFY", True)
-
     # AUDITORÍA (09/09/2026, pedido del usuario -- backtest de calibración
     # sobre 51 señales de MLB ya resueltas): el modelo de estimate_win_probability()
     # está BIEN calibrado en 30-60% de probabilidad (44.4% predicho -> 44.4%

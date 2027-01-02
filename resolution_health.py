@@ -4,7 +4,7 @@ from datetime import timedelta
 
 log = logging.getLogger("resolution_health")
 MAX_HOURS = 6
-SIGNAL_TABLES = ("btc15m_signals", "bn15m_signals", "kalshi_signals")
+SIGNAL_TABLES = ("btc15m_signals", "kalshi_signals")
 
 
 def stale_modules(db, now):

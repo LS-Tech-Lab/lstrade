@@ -836,8 +836,6 @@ async function buildPayload() {
       btc15mOpenRes,
       btc15mResolvedRes,
       equityBtc15mRes,
-      bn15mOpenRes,
-      bn15mResolvedRes,
     ] = await Promise.all([
       // FIX (15/09/2026, pedido del usuario): antes esto traía las últimas
       // 200 filas CRUDAS (un snapshot cada ~10min, haya habido trade o no)
@@ -912,9 +910,6 @@ async function buildPayload() {
       supabase.from("btc15m_signals").select("*").is("outcome", null).order("ts_signaled", { ascending: false }).limit(OPEN_ROWS_LIMIT),
       cached("btc15m_resolved", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.from("btc15m_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT)),
       cached("equity_btc15m", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.rpc("get_equity_history_changes", { p_module: "btc15m", p_since: BTC15M_EQUITY_SINCE }), EQUITY_ROWS_LIMIT)),
-      // NUEVO (01/01/2027): Binance Prediction BTC 15m paper (Fase 1).
-      supabase.from("bn15m_signals").select("*").is("outcome", null).order("ts_signaled", { ascending: false }).limit(OPEN_ROWS_LIMIT),
-      cached("bn15m_resolved", TTL_HISTORY_MS, () => fetchAllRows(() => supabase.from("bn15m_signals").select("*").not("outcome", "is", null).order("ts_resolved", { ascending: false }).order("id", { ascending: false }), SIGNAL_HISTORY_LIMIT)),
     ]);
 
     // FIX: antes un fallo puntual en cualquiera de estas 4 (equity_history,
@@ -932,8 +927,6 @@ async function buildPayload() {
       equity_btc15m: equityBtc15mRes,
       btc15m_open: btc15mOpenRes,
       btc15m_resolved: btc15mResolvedRes,
-      bn15m_open: bn15mOpenRes,
-      bn15m_resolved: bn15mResolvedRes,
       
       crypto_drawdown_peak: cryptoDrawdownPeakRes,
       decisions: decisionsRes,
@@ -1128,10 +1121,6 @@ async function buildPayload() {
       btc15m_open: btc15mOpenRes.error ? [] : (btc15mOpenRes.data || []),
       btc15m_resolved: btc15mResolved.slice(0, 20),
       btc15m_stats: btc15mResolvedRes.error ? computeBtc15mStats([]) : computeBtc15mStats(btc15mResolved),
-      // Binance 15m paper — stats mínimas (win/loss case-insensitive en el tab)
-      bn15m_open: bn15mOpenRes.error ? [] : (bn15mOpenRes.data || []),
-      bn15m_resolved: bn15mResolvedRes.error ? [] : (bn15mResolvedRes.data || []).slice(0, 20),
-      bn15m_load_error: bn15mOpenRes.error?.message || bn15mResolvedRes.error?.message || null,
       btc15m_calibration: btc15mResolvedRes.error ? { n: 0, buckets: [] } : computeBtc15mCalibration(btc15mResolved),
       btc15m_breakdown: btc15mResolvedRes.error ? [] : computeBtc15mBreakdown(btc15mResolved),
       btc15m_by_window: btc15mResolvedRes.error ? [] : computeByWindow(btc15mResolved, "ts_resolved", (r) => ({ stats: computeBtc15mStats(r), calibration: computeBtc15mCalibration(r) })),

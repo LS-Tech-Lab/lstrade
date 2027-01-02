@@ -32,8 +32,6 @@ const MODULES = [
     only: paperFill, label: (r) => r.question },
   { id: "btc15m", name: "BTC 15m", start: 10, equity: "equity_btc15m", open: "btc15m_open", done: "btc15m_resolved",
     label: (r) => `Bitcoin ${pick(r.side) === "UP" ? "sube" : "baja"} en 15 minutos` },
-  { id: "bn15m", name: "Binance 15m", start: null, equity: null, open: "bn15m_open", done: "bn15m_resolved",
-    label: (r) => `Bitcoin ${pick(r.side) === "UP" ? "sube" : "baja"} en 15 minutos` },
   { id: "mlb", name: "Béisbol (MLB)", start: 20, equity: "equity_mlb", open: "mlb_open", done: "mlb_resolved",
     label: (r) => `${r.away_team} en ${r.home_team}` },
 ];

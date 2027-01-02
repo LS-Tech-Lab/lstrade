@@ -6,7 +6,6 @@ import { Icon } from "./_ui/shared";
 import CriptoTab from "./_ui/tabs/CriptoTab";
 import ResumenTab from "./_ui/tabs/ResumenTab";
 const Btc15mTab = dynamic(() => import("./_ui/tabs/Btc15mTab"), { loading: () => <TabSkeleton /> });
-const Binance15mTab = dynamic(() => import("./_ui/tabs/Binance15mTab"), { loading: () => <TabSkeleton /> });
 const PolymarketTab = dynamic(() => import("./_ui/tabs/PolymarketTab"), { loading: () => <TabSkeleton /> });
 const WeatherTab = dynamic(() => import("./_ui/tabs/WeatherTab"), { loading: () => <TabSkeleton /> });
 const MlbTab = dynamic(() => import("./_ui/tabs/MlbTab"), { loading: () => <TabSkeleton /> });
@@ -22,12 +21,11 @@ const MlbTab = dynamic(() => import("./_ui/tabs/MlbTab"), { loading: () => <TabS
 // de clima en cron-job.org).
 const DASHBOARD_SHOW_WEATHER_TAB = false;
 
-const TAB_IDS = ["resumen", "cripto", "btc15m", "bn15m", "polymarket", ...(DASHBOARD_SHOW_WEATHER_TAB ? ["clima"] : []), "mlb"];
+const TAB_IDS = ["resumen", "cripto", "btc15m", "polymarket", ...(DASHBOARD_SHOW_WEATHER_TAB ? ["clima"] : []), "mlb"];
 const TAB_LABELS = {
   resumen: "Resumen",
   cripto: "Cripto",
   btc15m: "BTC 15m",
-  bn15m: "Binance 15m",
   polymarket: "Polymarket",
   clima: "Clima",
   mlb: "MLB",
@@ -174,8 +172,6 @@ const SECTION_LABELS = {
   equity_btc15m: "historial de equity (BTC 15m)",
   btc15m_open: "señales BTC 15m abiertas",
   btc15m_resolved: "historial BTC 15m",
-  bn15m_open: "señales Binance 15m abiertas",
-  bn15m_resolved: "historial Binance 15m",
 };
 
 const POLL_MS = { cripto: 15000, default: 30000 };
@@ -335,7 +331,6 @@ export default function Dashboard() {
         {tab === "resumen" && <ResumenTab data={data} onOpen={changeTab} />}
         {tab === "cripto" && <CriptoTab data={data} onReload={load} />}
         {tab === "btc15m" && <Btc15mTab data={data} />}
-        {tab === "bn15m" && <Binance15mTab data={data} />}
         {tab === "polymarket" && <PolymarketTab data={data} />}
         {DASHBOARD_SHOW_WEATHER_TAB && tab === "clima" && <WeatherTab data={data} />}
         {tab === "mlb" && <MlbTab data={data} />}
