@@ -234,7 +234,8 @@ button, select, input { font-family: inherit; }
 .stat-bar-fill.fail { background: var(--neg); }
 .stat-bar-fill.warn { background: var(--warn); }
 
-.version-select-row { display: flex; justify-content: flex-end; margin: 0 0 12px; }
+.version-select-row { display: flex; justify-content: flex-end; margin: 0 0 12px; gap: 16px; flex-wrap: wrap; }
+.version-select-row-multi { justify-content: flex-end; }
 .version-select-label { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-2); }
 .version-select {
   appearance: none; background-color: var(--surface); color: var(--text);
@@ -244,6 +245,24 @@ button, select, input { font-family: inherit; }
   background-repeat: no-repeat; background-position: right 12px center;
 }
 .version-select:hover { border-color: var(--border-strong); }
+
+/* Badges paper / live / señal (Polymarket Fase 1) */
+.mode-badge {
+  display: inline-block; font-size: 11px; font-weight: 650; letter-spacing: 0.04em;
+  padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border);
+  vertical-align: middle;
+}
+.mode-badge-paper {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.mode-badge-live {
+  color: #e11d48;
+  background: color-mix(in srgb, #e11d48 12%, transparent);
+  border-color: color-mix(in srgb, #e11d48 35%, var(--border));
+}
+.mode-badge-legacy { color: var(--text-2); background: var(--surface-2); }
 
 /* ── Tablas de datos ──────────────────────────────────────────────── */
 .table-wrap { overflow-x: auto; margin: 0 -8px; padding: 0 8px; }

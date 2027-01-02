@@ -966,6 +966,16 @@ async function buildPayload() {
     // identificada como mala no tape el desempeño real del resto.
     const resolvedSignalsCore = resolvedSignals.filter((r) => !EXCLUDED_CATEGORIES.includes(categorize(r.question)));
 
+    // NUEVO (01/01/2027): stats paper vs live (columna is_paper).
+    // is_paper=0 → live; cualquier otro valor (1, null en filas viejas) → paper/legacy.
+    const resolvedPaper = resolvedSignalsCore.filter((r) => r.is_paper !== 0 && r.is_paper !== false);
+    const resolvedLive = resolvedSignalsCore.filter((r) => r.is_paper === 0 || r.is_paper === false);
+    const polymarketStatsByMode = {
+      paper: computePolymarketStats(resolvedPaper),
+      live: computePolymarketStats(resolvedLive),
+      all: computePolymarketStats(resolvedSignalsCore),
+    };
+
     // FIX (06/09/2026): EXCLUDED_CATEGORIES solo se aplicaba al indicador
     // agregado (resolvedSignalsCore) y a polymarket_stats_by_category —
     // "Señales abiertas" e "Historial reciente" mandaban las señales tal
@@ -1050,6 +1060,9 @@ async function buildPayload() {
         : computePolymarketStatsByWindow(resolvedSignals, resolvedSignalsCore),
       polymarket_stats: polymarketResolvedRes.error ? { n: 0, win_rate: null, avg_return_pct: null, expectancy_r: null, profit_factor: null }
         : computePolymarketStats(resolvedSignalsCore),
+      polymarket_stats_by_mode: polymarketResolvedRes.error
+        ? { paper: { n: 0, win_rate: null, avg_return_pct: null, expectancy_r: null }, live: { n: 0, win_rate: null, avg_return_pct: null, expectancy_r: null }, all: { n: 0, win_rate: null, avg_return_pct: null, expectancy_r: null } }
+        : polymarketStatsByMode,
       polymarket_stats_all_categories: polymarketResolvedRes.error ? { n: 0, win_rate: null, avg_return_pct: null, expectancy_r: null, profit_factor: null }
         : computePolymarketStats(resolvedSignals),
       polymarket_excluded_categories: EXCLUDED_CATEGORIES,

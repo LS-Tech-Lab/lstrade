@@ -650,17 +650,63 @@ class SupabaseDatabase:
             }
         return result
 
-    def record_polymarket_signal(self, condition_id, question, direction, token_id, entry, target, stop, score=None, confidence=None, opportunity_score=None, fee_details=None):
-        row = {"condition_id": condition_id, "question": question, "direction": direction, "token_id": token_id, "entry": entry, "target": target, "stop": stop, "score": score, "confidence": confidence, "opportunity_score": opportunity_score, "ts_signaled": _now_iso(), "max_price_seen": entry, "min_price_seen": entry}
+    def record_polymarket_signal(
+        self,
+        condition_id,
+        question,
+        direction,
+        token_id,
+        entry,
+        target,
+        stop,
+        score=None,
+        confidence=None,
+        opportunity_score=None,
+        fee_details=None,
+        is_paper=True,
+        stake_dollars=None,
+        shares=None,
+        fill_price=None,
+        execution_mode=None,
+    ):
+        row = {
+            "condition_id": condition_id,
+            "question": question,
+            "direction": direction,
+            "token_id": token_id,
+            "entry": entry,
+            "target": target,
+            "stop": stop,
+            "score": score,
+            "confidence": confidence,
+            "opportunity_score": opportunity_score,
+            "ts_signaled": _now_iso(),
+            "max_price_seen": entry,
+            "min_price_seen": entry,
+            "is_paper": 1 if is_paper else 0,
+            "stake_dollars": stake_dollars,
+            "shares": shares,
+            "fill_price": fill_price,
+            "execution_mode": execution_mode,
+        }
         extra = {}
         if fee_details:
             extra = {k: v for k, v in {"fee_rate_r": fee_details.get("rate"), "fee_exponent": fee_details.get("exponent"), "taker_base_fee_bps": fee_details.get("taker_base_fee_bps")}.items() if v is not None}
         # NUEVO (23/12/2026): campos de auditoría (comisión del mercado, extremos de precio). Si falta
         # alguna migración se reintenta con menos campos: la señal NUNCA se pierde por un dato de auditoría.
-        audit_cols = ("fee_rate_r", "fee_exponent", "taker_base_fee_bps", "max_price_seen", "min_price_seen")
-        base = {k: v for k, v in row.items() if k not in ("max_price_seen", "min_price_seen")}
-        attempts = [{**row, **extra}] if extra else []
-        attempts += [row, base]
+        # NUEVO (01/01/2027): is_paper / stake / shares / fill — mismos reintentos si la migración
+        # polymarket_paper_is_paper.sql aún no se aplicó en Supabase.
+        audit_cols = (
+            "fee_rate_r", "fee_exponent", "taker_base_fee_bps", "max_price_seen", "min_price_seen",
+            "is_paper", "stake_dollars", "shares", "fill_price", "execution_mode",
+        )
+        paper_cols = ("is_paper", "stake_dollars", "shares", "fill_price", "execution_mode")
+        base = {k: v for k, v in row.items() if k not in ("max_price_seen", "min_price_seen", *paper_cols)}
+        row_no_paper = {k: v for k, v in row.items() if k not in paper_cols}
+        attempts = []
+        if extra:
+            attempts.append({**row, **extra})
+        attempts += [row, row_no_paper, base]
         for i, payload in enumerate(attempts):
             try:
                 _with_retry(lambda payload=payload: self.client.table("polymarket_signals").insert(payload).execute())
@@ -685,9 +731,25 @@ class SupabaseDatabase:
             import logging
             logging.getLogger(__name__).info("No se pudo guardar extremos de precio de la señal %s: %s", signal_id, e)
 
-    def get_open_polymarket_signals(self):
-        res = _with_retry(lambda: self.client.table("polymarket_signals").select("*").is_("outcome", "null").execute())
-        return res.data or []
+    def get_open_polymarket_signals(self, is_paper=None):
+        def _q():
+            q = self.client.table("polymarket_signals").select("*").is_("outcome", "null")
+            if is_paper is True:
+                q = q.neq("is_paper", 0)
+            elif is_paper is False:
+                q = q.eq("is_paper", 0)
+            return q.execute()
+        try:
+            res = _with_retry(_q)
+            return res.data or []
+        except Exception:
+            # Sin columna is_paper todavía: devolver todas las abiertas
+            res = _with_retry(lambda: self.client.table("polymarket_signals").select("*").is_("outcome", "null").execute())
+            return res.data or []
+
+    def count_open_polymarket_positions(self, is_paper=None):
+        rows = self.get_open_polymarket_signals(is_paper=is_paper)
+        return len(rows)
 
     def resolve_polymarket_signal(self, signal_id, exit_price, outcome,
                                   observed_exit_price=None, observed_exit_bid=None):

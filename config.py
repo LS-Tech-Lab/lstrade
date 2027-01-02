@@ -822,6 +822,24 @@ class Config:
     # para salir.
     POLYMARKET_MIN_ENTRY_LIQUIDITY = _float("POLYMARKET_MIN_ENTRY_LIQUIDITY", 500.0)
 
+    # ── NUEVO (01/01/2027): Polymarket paper / live execution (Fase 1) ──────────
+    # Paper mode simula fills reales (book, fees, size) pero NO envía órdenes on-chain.
+    # Historial separado con is_paper=1 en polymarket_signals.
+    # POLYMARKET_LIVE_TRADING=false → solo paper (recomendado al empezar).
+    # POLYMARKET_LIVE_TRADING=true  → órdenes reales (requiere private key + pUSD).
+    POLYMARKET_PAPER_TRADING = _bool("POLYMARKET_PAPER_TRADING", True)
+    POLYMARKET_LIVE_TRADING = _bool("POLYMARKET_LIVE_TRADING", False)
+    POLYMARKET_AUTO_EXECUTE = _bool("POLYMARKET_AUTO_EXECUTE", True)  # en paper suele ir true
+    POLYMARKET_MAX_POSITION_USD = _float("POLYMARKET_MAX_POSITION_USD", 1.0)
+    POLYMARKET_MIN_POSITION_USD = _float("POLYMARKET_MIN_POSITION_USD", 0.5)
+    POLYMARKET_MAX_OPEN_POSITIONS = _int("POLYMARKET_MAX_OPEN_POSITIONS", 3)
+    POLYMARKET_MAX_SLIPPAGE_PCT = _float("POLYMARKET_MAX_SLIPPAGE_PCT", 0.03)
+    POLYMARKET_ORDER_TYPE = os.getenv("POLYMARKET_ORDER_TYPE", "limit")  # limit | market
+    POLYMARKET_POST_ONLY = _bool("POLYMARKET_POST_ONLY", True)
+    # Private key solo necesaria cuando POLYMARKET_LIVE_TRADING=true
+    POLYMARKET_PRIVATE_KEY = os.getenv("POLYMARKET_PRIVATE_KEY", "")
+    POLYMARKET_FUNDER_ADDRESS = os.getenv("POLYMARKET_FUNDER_ADDRESS", "")
+
     # ── NUEVO (17/12/2026, pedido del usuario): módulo Kalshi (cripto, SIMULADO) ──
     # Bot "tipo Kalshi": opera en papel los mercados de cripto de Kalshi (BTC/ETH):
     # ventanas "¿sube en 15 min?" (KXBTC15M/KXETH15M) y escaleras above/below por

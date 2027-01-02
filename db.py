@@ -126,7 +126,12 @@ class Database:
             ts_resolved REAL,
             score REAL,
             confidence INTEGER,
-            opportunity_score REAL)""")
+            opportunity_score REAL,
+            is_paper INTEGER NOT NULL DEFAULT 1,
+            stake_dollars REAL,
+            shares REAL,
+            fill_price REAL,
+            execution_mode TEXT)""")
 
         # NUEVO (15/09/2026): opportunity_score -- score compuesto 0-100
         # (Edge/Liquidez/Confianza/Ejecución, ver compute_opportunity_score()
@@ -138,6 +143,20 @@ class Database:
             c.execute("ALTER TABLE polymarket_signals ADD COLUMN opportunity_score REAL")
         except sqlite3.OperationalError:
             pass
+
+        # NUEVO (01/01/2027): paper vs live — historial separado sin mezclar stats/equity.
+        # is_paper=1 (default) = simulación realista; is_paper=0 = orden real on-chain.
+        for col, coltype in (
+            ("is_paper", "INTEGER NOT NULL DEFAULT 1"),
+            ("stake_dollars", "REAL"),
+            ("shares", "REAL"),
+            ("fill_price", "REAL"),
+            ("execution_mode", "TEXT"),
+        ):
+            try:
+                c.execute(f"ALTER TABLE polymarket_signals ADD COLUMN {col} {coltype}")
+            except sqlite3.OperationalError:
+                pass
 
         # NUEVO: snapshot de indicadores por símbolo en cada ciclo — ver
         # schema.sql (modo Supabase) para el razonamiento completo.
@@ -562,18 +581,78 @@ class Database:
     def get_btc15m_unresolved(self, before_ts): return []
     def resolve_btc15m_slug(self, slug, y, expired=False): return None
 
-    def record_polymarket_signal(self, condition_id, question, direction, token_id, entry, target, stop, score=None, confidence=None, opportunity_score=None, fee_details=None):
+    def record_polymarket_signal(
+        self,
+        condition_id,
+        question,
+        direction,
+        token_id,
+        entry,
+        target,
+        stop,
+        score=None,
+        confidence=None,
+        opportunity_score=None,
+        fee_details=None,
+        is_paper=True,
+        stake_dollars=None,
+        shares=None,
+        fill_price=None,
+        execution_mode=None,
+    ):
+        """Registra una señal de Polymarket.
+
+        is_paper=True (default) → simulación / paper trading.
+        is_paper=False → ejecución live on-chain.
+        stake_dollars / shares / fill_price se rellenan cuando hay ejecución (paper o live).
+        """
         self.conn.execute(
             """INSERT INTO polymarket_signals
-            (condition_id, question, direction, token_id, entry, target, stop, ts_signaled, score, confidence, opportunity_score)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-            (condition_id, question, direction, token_id, entry, target, stop, time.time(), score, confidence, opportunity_score)
+            (condition_id, question, direction, token_id, entry, target, stop, ts_signaled,
+             score, confidence, opportunity_score, is_paper, stake_dollars, shares, fill_price, execution_mode)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                condition_id,
+                question,
+                direction,
+                token_id,
+                entry,
+                target,
+                stop,
+                time.time(),
+                score,
+                confidence,
+                opportunity_score,
+                1 if is_paper else 0,
+                stake_dollars,
+                shares,
+                fill_price,
+                execution_mode,
+            ),
         )
         self.conn.commit()
 
-    def get_open_polymarket_signals(self):
+    def count_open_polymarket_positions(self, is_paper=None):
+        """Cantidad de señales abiertas (sin outcome). Filtra por paper/live si se pide."""
+        if is_paper is None:
+            row = self.conn.execute(
+                "SELECT COUNT(*) as n FROM polymarket_signals WHERE outcome IS NULL"
+            ).fetchone()
+        else:
+            row = self.conn.execute(
+                "SELECT COUNT(*) as n FROM polymarket_signals WHERE outcome IS NULL AND is_paper = ?",
+                (1 if is_paper else 0,),
+            ).fetchone()
+        return int(row["n"] if row else 0)
+
+    def get_open_polymarket_signals(self, is_paper=None):
+        if is_paper is None:
+            return self.conn.execute(
+                "SELECT * FROM polymarket_signals WHERE outcome IS NULL"
+            ).fetchall()
         return self.conn.execute(
-            "SELECT * FROM polymarket_signals WHERE outcome IS NULL"
+            "SELECT * FROM polymarket_signals WHERE outcome IS NULL AND is_paper = ?",
+            (1 if is_paper else 0,),
         ).fetchall()
 
     def resolve_polymarket_signal(self, signal_id, exit_price, outcome):
@@ -583,10 +662,17 @@ class Database:
         )
         self.conn.commit()
 
-    def polymarket_stats_summary(self):
-        rows = self.conn.execute(
-            "SELECT direction, entry, target, stop, outcome, exit_price FROM polymarket_signals WHERE outcome IS NOT NULL"
-        ).fetchall()
+    def polymarket_stats_summary(self, is_paper=None):
+        """Stats de señales resueltas. is_paper=True/False filtra; None = todas."""
+        if is_paper is None:
+            rows = self.conn.execute(
+                "SELECT direction, entry, target, stop, outcome, exit_price FROM polymarket_signals WHERE outcome IS NOT NULL"
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT direction, entry, target, stop, outcome, exit_price FROM polymarket_signals WHERE outcome IS NOT NULL AND is_paper = ?",
+                (1 if is_paper else 0,),
+            ).fetchall()
         n = len(rows)
         if n == 0:
             return {"n": 0, "win_rate": None, "expectancy_r": None}

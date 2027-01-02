@@ -21,6 +21,7 @@ from polymarket_signal_engine import (
     EARLY_ENTRY_FLOOR_MARGIN,
 )
 from polymarket_state import PolymarketStateStore
+from polymarket_executor import PolymarketExecutor
 from telegram_notifier import TelegramNotifier
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
@@ -247,6 +248,7 @@ def run_polymarket_cycle(config, client, notifier, state_store, db=None, top_n=N
         original_market = market_by_condition_id.get(condition_id, {})
         token_id = original_market.get("yes_token_id") if signal["direction"] == "YES" \
             else original_market.get("no_token_id")
+        book_snap = None
         if signal.get("trade_plan"):
             if not token_id:
                 log.info(f"Señal sin token_id resuelto, se descarta: {signal['market']['question'][:60]}")
@@ -256,8 +258,8 @@ def run_polymarket_cycle(config, client, notifier, state_store, db=None, top_n=N
             if entry_below_floor(signal["trade_plan"]["entry"], config, EARLY_ENTRY_FLOOR_MARGIN):
                 log.info(f"Señal descartada: entry {signal['trade_plan']['entry']:.3f} bajo el piso de entrada: {signal['market']['question'][:60]}")
                 continue
-            snap = client.fetch_order_book_snapshot(token_id)
-            verified = verify_entry_against_book(signal, snap, config)
+            book_snap = client.fetch_order_book_snapshot(token_id)
+            verified = verify_entry_against_book(signal, book_snap, config)
             if not verified:
                 log.info(f"Señal descartada tras verificar el book real (sin liquidez/book o entry bajo el piso): {signal['market']['question'][:60]}")
                 continue
@@ -298,11 +300,46 @@ def run_polymarket_cycle(config, client, notifier, state_store, db=None, top_n=N
             fee_details = None
             if getattr(config, "POLYMARKET_RECORD_FEE_RATE", True):
                 fee_details = client.fetch_market_fee_details(condition_id)
+
+            # NUEVO (01/01/2027): paper execution — misma config que live, historial separado (is_paper).
+            is_paper = True
+            stake_dollars = shares = fill_price = execution_mode = None
+            if getattr(config, "POLYMARKET_PAPER_TRADING", True) or getattr(config, "POLYMARKET_LIVE_TRADING", False):
+                if getattr(config, "POLYMARKET_AUTO_EXECUTE", True):
+                    executor = PolymarketExecutor(config, client, db)
+                    exec_result = executor.execute_signal(signal, token_id, book_snapshot=book_snap)
+                    if exec_result.get("status") == "filled":
+                        is_paper = exec_result.get("mode", "paper") == "paper"
+                        stake_dollars = exec_result.get("stake_dollars")
+                        shares = exec_result.get("shares")
+                        fill_price = exec_result.get("fill_price")
+                        execution_mode = exec_result.get("mode")
+                        if notifier.enabled and is_paper:
+                            fee = exec_result.get("fee_usd") or 0
+                            notifier.send_message(
+                                f"📄 *PAPER FILL* — {signal['direction']}\n"
+                                f"{signal['market']['question'][:80]}\n"
+                                f"Fill `${fill_price:.3f}` · {shares} shares · stake `${stake_dollars:.2f}`\n"
+                                f"Fee entrada ≈ `${fee:.4f}` · target `${tp['target']:.3f}` · stop `${tp['stop']:.3f}`"
+                            )
+                    else:
+                        log.info(f"Ejecución no filled: {exec_result.get('status')} — {exec_result.get('reason')}")
+                        if notifier.enabled and exec_result.get("status") == "rejected":
+                            notifier.send_message(
+                                f"⚠️ Señal NO ejecutada ({exec_result.get('mode', '?')}): {exec_result.get('reason', '')[:120]}"
+                            )
+
             db.record_polymarket_signal(
                 condition_id, signal["market"]["question"], signal["direction"], token_id,
                 tp["entry"], tp["target"], tp["stop"],
                 score=signal.get("score"), confidence=signal.get("confidence"),
+                opportunity_score=(signal.get("opportunity") or {}).get("opportunity_score"),
                 fee_details=fee_details,
+                is_paper=is_paper,
+                stake_dollars=stake_dollars,
+                shares=shares,
+                fill_price=fill_price,
+                execution_mode=execution_mode,
             )
 
         time.sleep(0.5)
@@ -490,6 +527,7 @@ def run_polymarket_cycle_serverless(config, client, notifier, db, state_store,
         # Gate por tiempo propio (más alto que el 0.5 general de arriba)
         # porque acá se suma una request de red más al presupuesto ya
         # ajustado del ciclo serverless.
+        book_snap = None
         if signal.get("trade_plan"):
             if not token_id or time_left() < 1.5:
                 log.info(f"Señal sin token_id o sin tiempo para verificar book, se descarta: {signal['market']['question'][:60]}")
@@ -498,8 +536,8 @@ def run_polymarket_cycle_serverless(config, client, notifier, db, state_store,
             if entry_below_floor(signal["trade_plan"]["entry"], config, EARLY_ENTRY_FLOOR_MARGIN):
                 log.info(f"Señal descartada: entry {signal['trade_plan']['entry']:.3f} bajo el piso de entrada: {signal['market']['question'][:60]}")
                 continue
-            snap = client.fetch_order_book_snapshot(token_id, timeout=min(request_timeout, max(1.0, time_left() - 0.5)))
-            verified = verify_entry_against_book(signal, snap, config)
+            book_snap = client.fetch_order_book_snapshot(token_id, timeout=min(request_timeout, max(1.0, time_left() - 0.5)))
+            verified = verify_entry_against_book(signal, book_snap, config)
             if not verified:
                 log.info(f"Señal descartada tras verificar el book real (sin liquidez/book o entry bajo el piso): {signal['market']['question'][:60]}")
                 continue
@@ -516,11 +554,42 @@ def run_polymarket_cycle_serverless(config, client, notifier, db, state_store,
             fee_details = None
             if getattr(config, "POLYMARKET_RECORD_FEE_RATE", True) and time_left() > 1.5:
                 fee_details = client.fetch_market_fee_details(condition_id, timeout=min(request_timeout, max(1.0, time_left() - 0.5)))
+
+            # NUEVO (01/01/2027): paper execution (mismo path que modo local).
+            is_paper = True
+            stake_dollars = shares = fill_price = execution_mode = None
+            if (getattr(config, "POLYMARKET_PAPER_TRADING", True) or getattr(config, "POLYMARKET_LIVE_TRADING", False)) \
+                    and getattr(config, "POLYMARKET_AUTO_EXECUTE", True) and time_left() > 1.0:
+                executor = PolymarketExecutor(config, client, db)
+                exec_result = executor.execute_signal(signal, token_id, book_snapshot=book_snap)
+                if exec_result.get("status") == "filled":
+                    is_paper = exec_result.get("mode", "paper") == "paper"
+                    stake_dollars = exec_result.get("stake_dollars")
+                    shares = exec_result.get("shares")
+                    fill_price = exec_result.get("fill_price")
+                    execution_mode = exec_result.get("mode")
+                    if notifier.enabled and is_paper:
+                        fee = exec_result.get("fee_usd") or 0
+                        notifier.send_message(
+                            f"📄 *PAPER FILL* — {signal['direction']}\n"
+                            f"{signal['market']['question'][:80]}\n"
+                            f"Fill `${fill_price:.3f}` · {shares} shares · stake `${stake_dollars:.2f}`\n"
+                            f"Fee entrada ≈ `${fee:.4f}` · target `${tp['target']:.3f}` · stop `${tp['stop']:.3f}`"
+                        )
+                else:
+                    log.info(f"Ejecución no filled: {exec_result.get('status')} — {exec_result.get('reason')}")
+
             db.record_polymarket_signal(
                 condition_id, signal["market"]["question"], signal["direction"], token_id,
                 tp["entry"], tp["target"], tp["stop"],
                 score=signal.get("score"), confidence=signal.get("confidence"),
+                opportunity_score=(signal.get("opportunity") or {}).get("opportunity_score"),
                 fee_details=fee_details,
+                is_paper=is_paper,
+                stake_dollars=stake_dollars,
+                shares=shares,
+                fill_price=fill_price,
+                execution_mode=execution_mode,
             )
         sent += 1
 
@@ -542,7 +611,12 @@ def main():
     config = Config
     
     log.info("=" * 70)
-    log.info("POLYMARKET ANALYZER — Modo LECTURA (sin ejecución real)")
+    paper_on = getattr(config, "POLYMARKET_PAPER_TRADING", True)
+    live_on = getattr(config, "POLYMARKET_LIVE_TRADING", False)
+    mode_label = "PAPER ($%.2f)" % getattr(config, "POLYMARKET_MAX_POSITION_USD", 1.0) if paper_on and not live_on else (
+        "LIVE" if live_on else "SOLO SEÑALES"
+    )
+    log.info(f"POLYMARKET ANALYZER — modo {mode_label}")
     log.info("=" * 70)
     log.info(f"Analizando top {args.top} mercados por volumen")
     
