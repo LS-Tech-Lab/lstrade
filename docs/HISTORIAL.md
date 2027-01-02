@@ -5,6 +5,7 @@
 - **BTC 15m:** nueva regla de entrada (`btc15m-favorito-v5`), tomada de la estrategia "MKx" del robot anterior: lado que va
   ganando, BTC ≥ $20 a favor, precio 70–89¢, faltando 1–9 minutos. El modelo de probabilidad deja de decidir: en 646
   contratos el precio del mercado acertó más que cualquier mezcla con él. La sombra se guarda en cada corrida.
+  El cron de `/api/btc15m_cycle` corre cada minuto.
 - **Binance 15m:** eliminado (se conserva la tabla `bn15m_signals` con sus datos).
 - **Panel:** nueva pestaña Resumen, listas compactas y análisis plegado. **Telegram:** mensajes más cortos, uno por señal de Polymarket.
 - **Polymarket:** saldo reiniciado a $20 desde 02/01 02:37 UTC (el anterior estaba inflado).
