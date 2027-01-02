@@ -500,16 +500,29 @@ def run_binance15m_status(config, db, spot, client=None, now=None):
     base["spot"] = closes[-1][1]
     base["spot_source"] = getattr(spot, "last_source", None)
     try:
-        topics = client.search_markets("BTC 15m", limit=20) or client.list_markets(limit=40) or []
+        topics = []
+        for q in ("BTC 15m", "BTC up or down 15"):
+            try:
+                topics = client.search_markets(q, limit=20) or []
+                if topics:
+                    break
+            except Exception as e:
+                base.setdefault("search_errors", []).append(str(e)[:160])
+        if not topics:
+            topics = client.list_markets(limit=40) or []
         topic = pick_active_btc_15m(topics, int(t * 1000))
         base["topics_seen"] = len(topics)
         if not topic:
             base["skip_reason"] = "sin_mercado_15m"
+            # Muestra 3 títulos para afinar la heurística si hace falta
+            base["sample_titles"] = [
+                (t.get("title") or t.get("slug") or "")[:80] for t in (topics or [])[:5]
+            ]
             return base
         base["slug"] = topic.get("slug")
         base["market_topic_id"] = topic.get("marketTopicId") or topic.get("id")
         base["title"] = topic.get("title") or topic.get("question")
     except Exception as e:
         base["status"] = "error"
-        base["detail"] = str(e)
+        base["detail"] = str(e)[:300]
     return base

@@ -56,8 +56,12 @@ class BinancePredictionClient:
         url = f"{BASE}{path}"
         resp = self.session.get(url, params=params, timeout=12)
         if resp.status_code >= 400:
-            log.warning("Binance prediction GET %s → %s %s", path, resp.status_code, resp.text[:300])
-            resp.raise_for_status()
+            body = (resp.text or "")[:400]
+            log.warning("Binance prediction GET %s → %s %s", path, resp.status_code, body)
+            raise requests.HTTPError(
+                f"{resp.status_code} Client Error: {body} for url: {resp.url}",
+                response=resp,
+            )
         return resp.json()
 
     def list_markets(
@@ -86,13 +90,16 @@ class BinancePredictionClient:
         return data if isinstance(data, list) else []
 
     def search_markets(self, keyword: str, limit: int = 20) -> list:
+        # Docs oficiales: query (required) + topK (1–50). keyword/limit devolvían 400.
         data = self._get(
             "/sapi/v1/w3w/wallet/prediction/market/search",
-            {"keyword": keyword, "limit": limit},
+            {"query": keyword, "topK": min(50, max(1, int(limit)))},
         )
+        if isinstance(data, list):
+            return data
         if isinstance(data, dict):
-            return data.get("marketTopics") or data.get("data") or []
-        return data if isinstance(data, list) else []
+            return data.get("marketTopics") or data.get("data") or data.get("list") or []
+        return []
 
     def market_detail(self, market_topic_id: int | str) -> dict:
         data = self._get(
